@@ -1,6 +1,7 @@
 let progCb;
 window.api = {
   ffmpegInfo: async () => ({ found: true, path: 'mock', rubberband: true }),
+  setLang: async () => true,
   openDialog: async () => 'C:\\test\\test.mp3',
   saveDialog: async () => 'C:\\test\\out.mp3',
   readFile: async () => new Uint8Array(await (await fetch('/test/test.mp3')).arrayBuffer()),

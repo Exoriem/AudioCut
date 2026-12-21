@@ -11,6 +11,7 @@ Szybkie narzędzie do wycinania fragmentów audio na Windows (Electron + ffmpeg)
 - `main.js` – proces główny Electrona: okno, dialogi, uruchamianie ffmpeg, eksport
 - `graph.js` – budowanie grafu filtrów ffmpeg (cięcia + efekty)
 - `renderer.js`, `index.html`, `style.css` – interfejs, oś czasu, odtwarzanie (Web Audio)
+- `i18n.js` – tłumaczenia interfejsu (PL / EN)
 - `test/serve.js` + `test/mock.js` – podgląd interfejsu w przeglądarce bez Electrona
   (`node test/serve.js` → http://localhost:5178, wymaga pliku `test/test.mp3`)
 
@@ -27,5 +28,7 @@ i obok aplikacji — można po prostu wrzucić `ffmpeg.exe` do `dist\AudioCut-wi
   normalizacja, redukcja szumu, filtr 80 Hz, kompresor, limiter, mono, odwrócenie
 - **Renderuj podgląd** — odsłuch wyniku z efektami przed zapisem
 - Eksport: MP3 / WAV / FLAC / M4A / OGG / Opus, opcjonalnie każdy fragment jako osobny plik
+
+- Język interfejsu (polski / English) zmienia się przełącznikiem 🌐 w prawym górnym rogu i jest zapamiętywany
 
 Pełna lista skrótów: przycisk **⌨ Skróty** w aplikacji.

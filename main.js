@@ -9,6 +9,16 @@ let win;
 let ffmpegPath = null;
 let hasRubberband = false;
 let currentProc = null;
+let lang = 'pl';
+
+// texts shown by native dialogs (renderer tells us the language)
+const MAIN_TEXT = {
+  pl: { openTitle: 'Otwórz plik audio', saveTitle: 'Zapisz plik', audioVideo: 'Audio / wideo', allFiles: 'Wszystkie pliki',
+        noFfmpegDecode: 'Brak ffmpeg – nie można zdekodować tego formatu.' },
+  en: { openTitle: 'Open audio file', saveTitle: 'Save file', audioVideo: 'Audio / video', allFiles: 'All files',
+        noFfmpegDecode: 'ffmpeg not found – cannot decode this format.' },
+};
+const T = (k) => (MAIN_TEXT[lang] || MAIN_TEXT.pl)[k] || k;
 let cancelled = false;
 
 // ---------- ffmpeg lookup ----------
@@ -169,15 +179,16 @@ function lastError(stderr) {
 }
 
 // ---------- IPC ----------
+ipcMain.handle('app:setLang', (_e, l) => { if (MAIN_TEXT[l]) lang = l; return true; });
 ipcMain.handle('ffmpeg:info', () => ({ found: !!ffmpegPath, path: ffmpegPath, rubberband: hasRubberband }));
 
 ipcMain.handle('dialog:open', async () => {
   const r = await dialog.showOpenDialog(win, {
-    title: 'OtwÄ‚Ĺ‚rz plik audio',
+    title: T('openTitle'),
     properties: ['openFile'],
     filters: [
-      { name: 'Audio / wideo', extensions: ['mp3', 'wav', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'wma', 'aiff', 'aif', 'amr', 'webm', 'mp4', 'mkv', 'mov', 'avi', 'mka', '3gp'] },
-      { name: 'Wszystkie pliki', extensions: ['*'] },
+      { name: T('audioVideo'), extensions: ['mp3', 'wav', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'wma', 'aiff', 'aif', 'amr', 'webm', 'mp4', 'mkv', 'mov', 'avi', 'mka', '3gp'] },
+      { name: T('allFiles'), extensions: ['*'] },
     ],
   });
   return r.canceled ? null : r.filePaths[0];
@@ -186,7 +197,7 @@ ipcMain.handle('dialog:open', async () => {
 ipcMain.handle('dialog:save', async (_e, { defaultPath, ext }) => {
   const names = { mp3: 'MP3', wav: 'WAV', flac: 'FLAC', ogg: 'OGG Vorbis', m4a: 'M4A (AAC)', opus: 'Opus' };
   const r = await dialog.showSaveDialog(win, {
-    title: 'Zapisz plik',
+    title: T('saveTitle'),
     defaultPath,
     filters: [{ name: names[ext] || ext, extensions: [ext] }],
   });
@@ -212,7 +223,7 @@ ipcMain.handle('file:probe', async (_e, p) => {
 
 // decode any format to wav via ffmpeg (used when Chromium can't decode the file)
 ipcMain.handle('file:decode', async (_e, p) => {
-  if (!ffmpegPath) throw new Error('Brak ffmpeg Ă˘â‚¬â€ś nie moÄąÄ˝na zdekodowaĂ„â€ˇ tego formatu.');
+  if (!ffmpegPath) throw new Error(T('noFfmpegDecode'));
   const tmp = path.join(os.tmpdir(), `audiocut_dec_${Date.now()}.wav`);
   const res = await runFfmpeg(['-hide_banner', '-y', '-i', p, '-vn', '-ac', '2', '-c:a', 'pcm_s16le', '-f', 'wav', tmp]);
   if (res.code !== 0) throw new Error(lastError(res.stderr));
@@ -227,7 +238,7 @@ ipcMain.handle('render:preview', async (_e, job) => {
   const tmp = path.join(os.tmpdir(), `audiocut_prev_${Date.now()}.wav`);
   const res = await renderOne({
     ...job, output: tmp, fmt: 'wav-preview', opts: { mono: job.opts && job.opts.mono },
-    onProgress: (p) => win.webContents.send('render:progress', { p, label: 'Renderowanie podglĂ„â€¦du' }),
+    onProgress: (p) => win.webContents.send('render:progress', { p, key: 'preview' }),
   });
   if (cancelled) { fs.unlink(tmp, () => {}); return { ok: false, cancelled: true }; }
   if (res.code !== 0) { fs.unlink(tmp, () => {}); return { ok: false, error: lastError(res.stderr) }; }
@@ -251,7 +262,7 @@ ipcMain.handle('render:export', async (_e, job) => {
       const res = await renderOne({
         ...job, segments: [seg], output: out,
         onProgress: (p) => win.webContents.send('render:progress', {
-          p: (done + p * segLen) / total, label: `Eksport ${i + 1}/${job.segments.length}`,
+          p: (done + p * segLen) / total, key: 'exportN', i: i + 1, n: job.segments.length,
         }),
       });
       if (cancelled) return { ok: false, cancelled: true };
@@ -262,7 +273,7 @@ ipcMain.handle('render:export', async (_e, job) => {
   } else {
     const res = await renderOne({
       ...job,
-      onProgress: (p) => win.webContents.send('render:progress', { p, label: 'Eksport' }),
+      onProgress: (p) => win.webContents.send('render:progress', { p, key: 'export' }),
     });
     if (cancelled) { fs.unlink(job.output, () => {}); return { ok: false, cancelled: true }; }
     if (res.code !== 0) return { ok: false, error: lastError(res.stderr) };

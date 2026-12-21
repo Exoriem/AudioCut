@@ -42,11 +42,11 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 let toastTimer;
 function toast(msg, isErr = false, ms = 3500) {
-  const t = $('toast');
-  t.textContent = msg;
-  t.className = 'toast' + (isErr ? ' err' : '');
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast' + (isErr ? ' err' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add('hidden'), ms);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
 // ================= interval math =================
@@ -107,17 +107,17 @@ function restore(str) {
   S.removed = st.removed;
   if (fxChanged) applyFxState(st.fx);
   invalidatePreview(); onEdited();
-  return fxChanged && !cutsChanged ? 'ustawienia efektów' : cutsChanged && !fxChanged ? 'cięcie' : 'zmianę';
+  return t(fxChanged && !cutsChanged ? 'm.what.fx' : cutsChanged && !fxChanged ? 'm.what.cut' : 'm.what.change');
 }
 function undo() {
   if (!S.undo.length) return;
   S.redo.push(snapshot());
-  toast('Cofnięto ' + restore(S.undo.pop()), false, 1200);
+  toast(t('m.undone', { what: restore(S.undo.pop()) }), false, 1200);
 }
 function redo() {
   if (!S.redo.length) return;
   S.undo.push(snapshot());
-  toast('Ponowiono ' + restore(S.redo.pop()), false, 1200);
+  toast(t('m.redone', { what: restore(S.redo.pop()) }), false, 1200);
 }
 function onEdited() {
   if (player.playing) player.restart();
@@ -155,9 +155,9 @@ const player = {
     this.stopSources();
     if (ctx.state === 'suspended') ctx.resume();
     const segs = this.segmentsFrom(from);
-    if (!segs.length) { toast('Nie ma nic do odtworzenia – wszystko jest usunięte.', true); return; }
+    if (!segs.length) { toast(t('m.nothingToPlay'), true); return; }
     const fade = 0.006;
-    let t = ctx.currentTime + 0.04;
+    let at = ctx.currentTime + 0.04;
     this.schedule = [];
     for (const [s, e] of segs) {
       const d = e - s;
@@ -166,17 +166,17 @@ const player = {
       const g = ctx.createGain();
       src.connect(g).connect(master);
       if (d > fade * 3) {
-        g.gain.setValueAtTime(0, t);
-        g.gain.linearRampToValueAtTime(1, t + fade);
-        g.gain.setValueAtTime(1, t + d - fade);
-        g.gain.linearRampToValueAtTime(0, t + d);
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(1, at + fade);
+        g.gain.setValueAtTime(1, at + d - fade);
+        g.gain.linearRampToValueAtTime(0, at + d);
       }
-      src.start(t, s, d);
+      src.start(at, s, d);
       this.sources.push(src);
-      this.schedule.push({ s, e, t });
-      t += d;
+      this.schedule.push({ s, e, t: at });
+      at += d;
     }
-    this.endAt = t;
+    this.endAt = at;
     this.playing = true;
     $('btnPlay').textContent = '❚❚';
     previewPlayer.stop();
@@ -295,7 +295,7 @@ const previewPlayer = {
 function invalidatePreview() {
   if (previewPlayer.buffer) {
     previewPlayer.clear();
-    $('prevTime').textContent = 'zmieniono – wyrenderuj ponownie';
+    $('prevTime').textContent = t('preview.changed');
   }
 }
 
@@ -304,7 +304,8 @@ async function loadPath(p) {
   if (!p) return;
   player.pause(); previewPlayer.clear();
   const name = p.split(/[\\/]/).pop();
-  $('fileInfo').innerHTML = `Wczytywanie <b>${escapeHtml(name)}</b>…`;
+  delete $('fileInfo').dataset.i18n;
+  $('fileInfo').innerHTML = t('m.loading', { name: `<b>${escapeHtml(name)}</b>` });
   $('dropZone').classList.add('hidden');
   try {
     const probeP = window.api.probe(p);
@@ -313,8 +314,8 @@ async function loadPath(p) {
       const bytes = await window.api.readFile(p);
       audio = await ctx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     } catch (e) {
-      if (!S.ffmpeg.found) throw new Error('Nie udało się zdekodować pliku (brak ffmpeg do konwersji).');
-      $('fileInfo').innerHTML = `Konwersja <b>${escapeHtml(name)}</b> przez ffmpeg…`;
+      if (!S.ffmpeg.found) throw new Error(t('m.noDecoder'));
+      $('fileInfo').innerHTML = t('m.converting', { name: `<b>${escapeHtml(name)}</b>` });
       const wav = await window.api.decode(p);
       audio = await ctx.decodeAudioData(wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength));
     }
@@ -329,16 +330,16 @@ async function loadPath(p) {
       info.push(probe.codec.toUpperCase(), `${(probe.sampleRate / 1000).toFixed(1)} kHz`, probe.layout);
       if (probe.bitrate) info.push(`${probe.bitrate} kbps`);
     } else {
-      info.push(`${audio.numberOfChannels} kan.`);
+      info.push(t('m.channels', { n: audio.numberOfChannels }));
     }
     $('fileInfo').innerHTML = `<b>${escapeHtml(name)}</b> &nbsp;·&nbsp; ${fmt(S.duration)} &nbsp;·&nbsp; ${info.join(' · ')}`;
     document.title = `AudioCut – ${name}`;
     updateStatus(); updateButtons(); updateSelInputs(); draw();
   } catch (e) {
     console.error(e);
-    $('fileInfo').textContent = 'Nie udało się wczytać pliku.';
+    $('fileInfo').textContent = t('m.loadFailed');
     if (!S.buffer) $('dropZone').classList.remove('hidden');
-    toast('Błąd wczytywania: ' + (e.message || e), true, 6000);
+    toast(t('m.loadError', { err: e.message || e }), true, 6000);
   }
 }
 function escapeHtml(s) { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
@@ -792,27 +793,27 @@ function seek(t) {
 
 // ================= edit operations =================
 function needSel() {
-  if (!S.sel || S.sel.b - S.sel.a < 0.001) { toast('Najpierw zaznacz fragment na osi czasu (przeciągnij myszą).', true); return false; }
+  if (!S.sel || S.sel.b - S.sel.a < 0.001) { toast(t('m.needSel'), true); return false; }
   return true;
 }
 function opCut() {
   if (!needSel()) return;
-  commit([...S.removed, [S.sel.a, S.sel.b]], `Usunięto ${fmt(S.sel.b - S.sel.a)}`);
+  commit([...S.removed, [S.sel.a, S.sel.b]], t('m.removed', { len: fmt(S.sel.b - S.sel.a) }));
   S.playhead = S.sel.b <= S.duration ? S.sel.b : S.playhead;
   S.sel = null; updateSelInputs(); updateButtons(); draw();
 }
 function opKeep() {
   if (!needSel()) return;
   const inside = intersect(S.removed, S.sel.a, S.sel.b);
-  commit([[0, S.sel.a], [S.sel.b, S.duration], ...inside], 'Zostawiono tylko zaznaczenie');
+  commit([[0, S.sel.a], [S.sel.b, S.duration], ...inside], t('m.keptOnly'));
   S.playhead = S.sel.a; draw();
 }
 function opRestore() {
   if (!needSel()) return;
-  commit(subtract(S.removed, S.sel.a, S.sel.b), 'Przywrócono');
+  commit(subtract(S.removed, S.sel.a, S.sel.b), t('m.restored'));
 }
-function opInvert() { if (S.buffer) commit(kept(), 'Odwrócono cięcia'); }
-function opClear() { if (S.buffer && S.removed.length) commit([], 'Wyczyszczono cięcia'); }
+function opInvert() { if (S.buffer) commit(kept(), t('m.inverted')); }
+function opClear() { if (S.buffer && S.removed.length) commit([], t('m.cleared')); }
 
 // ================= silence detection =================
 function detectSilence(thrDb, minLen, pad) {
@@ -843,12 +844,12 @@ function updateSilencePreview() {
   $('oSilMin').textContent = `${min.toFixed(2)} s`;
   $('oSilPad').textContent = `${pad.toFixed(2)} s`;
   const found = detectSilence(thr, min, pad);
-  $('silResult').textContent = `Znaleziono ${found.length} fragmentów ciszy, łącznie ${fmt(sumLen(found))}.`;
+  $('silResult').textContent = t('sil.found', { n: found.length, len: fmt(sumLen(found)) });
   return found;
 }
 function openSilence() {
   if (!S.buffer) return;
-  $('silScope').textContent = S.sel ? `Tylko w zaznaczeniu (${fmt(S.sel.a)} – ${fmt(S.sel.b)})` : 'Cały plik';
+  $('silScope').textContent = S.sel ? t('sil.inSel', { a: fmt(S.sel.a), b: fmt(S.sel.b) }) : t('sil.whole');
   $('silenceModal').classList.remove('hidden');
   updateSilencePreview();
 }
@@ -857,8 +858,8 @@ $('silCancel').onclick = () => $('silenceModal').classList.add('hidden');
 $('silApply').onclick = () => {
   const found = updateSilencePreview();
   $('silenceModal').classList.add('hidden');
-  if (!found.length) { toast('Nie znaleziono ciszy przy tych ustawieniach.'); return; }
-  commit([...S.removed, ...found], `Usunięto ${found.length} fragmentów ciszy (${fmt(sumLen(found))})`);
+  if (!found.length) { toast(t('m.noSilence')); return; }
+  commit([...S.removed, ...found], t('m.silenceRemoved', { n: found.length, len: fmt(sumLen(found)) }));
 };
 
 // ================= effects =================
@@ -868,7 +869,7 @@ const FX_DEFAULTS = {
 };
 const FX_OUT = {
   fxSpeed: ['oSpeed', (v) => `${(+v).toFixed(2)}×`],
-  fxPitch: ['oPitch', (v) => `${v > 0 ? '+' : ''}${v} półt.`],
+  fxPitch: ['oPitch', (v) => `${v > 0 ? '+' : ''}${v} ${t('unit.semi')}`],
   fxVolume: ['oVolume', (v) => `${v > 0 ? '+' : ''}${v} dB`],
   fxBass: ['oBass', (v) => `${v > 0 ? '+' : ''}${v} dB`],
   fxTreble: ['oTreble', (v) => `${v > 0 ? '+' : ''}${v} dB`],
@@ -947,7 +948,7 @@ for (const id of Object.keys(FX_DEFAULTS)) {
   if (typeof FX_DEFAULTS[id] !== 'boolean') {
     $(id).addEventListener('dblclick', () => resetFx(id));
     const out = FX_OUT[id] && $(FX_OUT[id][0]);
-    if (out) { out.title = 'Kliknij, aby zresetować'; out.onclick = () => resetFx(id); }
+    if (out) { out.dataset.i18nTitle = 'fx.clickReset'; out.title = t('fx.clickReset'); out.onclick = () => resetFx(id); }
   }
 }
 $('btnFxReset').onclick = () => {
@@ -972,7 +973,7 @@ function exportSegments() {
     if (!needSel()) return null;
     segs = intersect(segs, S.sel.a, S.sel.b);
   }
-  if (!segs.length) { toast('Nie ma nic do wyeksportowania – wszystko jest usunięte.', true); return null; }
+  if (!segs.length) { toast(t('m.nothingToExport'), true); return null; }
   return segs;
 }
 function buildJob(segs) {
@@ -986,8 +987,8 @@ function showProgress(label) {
   $('progressModal').classList.remove('hidden');
 }
 function hideProgress() { $('progressModal').classList.add('hidden'); }
-window.api.onProgress(({ p, label }) => {
-  $('progLabel').textContent = label + '…';
+window.api.onProgress(({ p, key, i, n }) => {
+  $('progLabel').textContent = t('prog.' + key, { i, n }) + '…';
   $('progFill').style.width = (p * 100).toFixed(1) + '%';
   $('progPct').textContent = Math.round(p * 100) + '%';
 });
@@ -995,14 +996,14 @@ $('btnCancel').onclick = () => window.api.cancelRender();
 
 async function renderPreview() {
   if (!S.buffer) return;
-  if (!S.ffmpeg.found) { toast('Podgląd wymaga ffmpeg.', true); return; }
+  if (!S.ffmpeg.found) { toast(t('m.previewNeedsFfmpeg'), true); return; }
   const segs = exportSegments(); if (!segs) return;
   player.pause();
-  showProgress('Renderowanie podglądu…');
+  showProgress(t('prog.preview') + '…');
   const res = await window.api.renderPreview(buildJob(segs));
   hideProgress();
   if (res.cancelled) return;
-  if (!res.ok) { toast('Błąd ffmpeg:\n' + res.error, true, 9000); return; }
+  if (!res.ok) { toast(t('m.ffmpegError', { err: res.error }), true, 9000); return; }
   const buf = await ctx.decodeAudioData(res.data.buffer.slice(res.data.byteOffset, res.data.byteOffset + res.data.byteLength));
   previewPlayer.set(buf);
   previewPlayer.play();
@@ -1010,40 +1011,44 @@ async function renderPreview() {
 
 async function doExport() {
   if (!S.buffer) return;
-  if (!S.ffmpeg.found) { toast('Eksport wymaga ffmpeg. Zainstaluj go: winget install Gyan.FFmpeg', true, 8000); return; }
+  if (!S.ffmpeg.found) { toast(t('m.exportNeedsFfmpeg'), true, 8000); return; }
   const segs = exportSegments(); if (!segs) return;
   const ext = $('exFormat').value;
   const base = S.path.replace(/\.[^.\\/]+$/, '');
   const out = await window.api.saveDialog({ defaultPath: `${base}_edit.${ext}`, ext });
   if (!out) return;
-  if (out.toLowerCase() === S.path.toLowerCase()) { toast('Nie można nadpisać pliku źródłowego – wybierz inną nazwę.', true); return; }
+  if (out.toLowerCase() === S.path.toLowerCase()) { toast(t('m.noOverwrite'), true); return; }
   player.pause(); previewPlayer.stop();
   const job = { ...buildJob(segs), output: out, fmt: ext, separate: $('exSeparate').checked && segs.length > 1 };
-  showProgress('Eksport…');
+  showProgress(t('prog.export') + '…');
   const t0 = performance.now();
   const res = await window.api.renderExport(job);
   hideProgress();
-  if (res.cancelled) { toast('Anulowano eksport.'); return; }
-  if (!res.ok) { toast('Błąd eksportu:\n' + res.error, true, 10000); return; }
+  if (res.cancelled) { toast(t('m.exportCancelled')); return; }
+  if (!res.ok) { toast(t('m.exportError', { err: res.error }), true, 10000); return; }
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
-  const t = $('toast');
-  t.className = 'toast';
-  t.innerHTML = `✔ Zapisano ${res.outputs.length > 1 ? res.outputs.length + ' plików' : escapeHtml(res.outputs[0].split(/[\\/]/).pop())} (${secs} s) &nbsp; <a id="showOut">Pokaż w folderze</a>`;
+  const el = $('toast');
+  el.className = 'toast';
+  const what = res.outputs.length > 1 ? t('m.nFiles', { n: res.outputs.length }) : escapeHtml(res.outputs[0].split(/[\\/]/).pop());
+  el.innerHTML = `${t('m.saved', { what, secs })} &nbsp; <a id="showOut">${t('m.showInFolder')}</a>`;
   $('showOut').onclick = () => window.api.showInFolder(res.outputs[0]);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add('hidden'), 8000);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 8000);
 }
 
 // ================= UI state =================
 function updateStatus() {
-  if (!S.buffer) return;
+  if (!S.buffer) {
+    for (const [id, key] of [['stOrig', 'st.orig'], ['stKept', 'st.kept'], ['stOut', 'st.out'], ['stSegs', 'st.segs']]) $(id).textContent = `${t(key)}: —`;
+    return;
+  }
   const k = kept();
   const kl = sumLen(k);
   const speed = +$('fxSpeed').value || 1;
-  $('stOrig').innerHTML = `Oryginał: <b>${fmt(S.duration)}</b>`;
-  $('stKept').innerHTML = `Po cięciu: <b>${fmt(kl)}</b> <span class="muted">(−${fmt(S.duration - kl)})</span>`;
-  $('stOut').innerHTML = `Wynik: <b>${fmt(kl / speed)}</b>`;
-  $('stSegs').innerHTML = `Fragmenty: <b>${k.length}</b>`;
+  $('stOrig').innerHTML = `${t('st.orig')}: <b>${fmt(S.duration)}</b>`;
+  $('stKept').innerHTML = `${t('st.kept')}: <b>${fmt(kl)}</b> <span class="muted">(−${fmt(S.duration - kl)})</span>`;
+  $('stOut').innerHTML = `${t('st.out')}: <b>${fmt(kl / speed)}</b>`;
+  $('stSegs').innerHTML = `${t('st.segs')}: <b>${k.length}</b>`;
 }
 function updateButtons() {
   const has = !!S.buffer, sel = has && !!S.sel;
@@ -1180,7 +1185,7 @@ window.addEventListener('keydown', (e) => {
       else if (k === 'r') opRestore();
       else if (k === 'z') zoomToSel();
       else if (k === 'p') renderPreview();
-      else if (k === 'l') { $('optLoop').checked = !$('optLoop').checked; player.restart(); toast('Zapętlanie: ' + ($('optLoop').checked ? 'wł.' : 'wył.'), false, 1200); }
+      else if (k === 'l') { $('optLoop').checked = !$('optLoop').checked; player.restart(); toast(t('m.loop', { state: t($('optLoop').checked ? 'm.on' : 'm.off') }), false, 1200); }
   }
   // blur buttons so space doesn't re-trigger them
   if (tag === 'button') e.target.blur();
@@ -1189,17 +1194,41 @@ document.addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON' ||
 
 // ================= init =================
 (async function init() {
+  setLanguage(LANG);
   loadSettings();
   S.fxSnap = getFxState();
   updateButtons();
   resize();
   S.ffmpeg = await window.api.ffmpegInfo();
-  $('stFfmpeg').innerHTML = S.ffmpeg.found
-    ? `ffmpeg: <b style="color:var(--keep)">OK</b>${S.ffmpeg.rubberband ? ' · rubberband' : ''}`
-    : `ffmpeg: <b style="color:var(--cut)">brak</b> – eksport niedostępny (winget install Gyan.FFmpeg)`;
+  S.ffmpegChecked = true;
+  updateFfmpegStatus();
   $('stFfmpeg').title = S.ffmpeg.path || '';
   if (!S.ffmpeg.rubberband) {
     $('fxFormant').disabled = true;
-    $('fxFormant').parentElement.title = 'Wymaga ffmpeg z biblioteką rubberband';
+    $('fxFormant').parentElement.dataset.i18nTitle = 'fx.formant.na';
+    $('fxFormant').parentElement.title = t('fx.formant.na');
   }
 })();
+
+function updateFfmpegStatus() {
+  $('stFfmpeg').innerHTML = S.ffmpeg.found
+    ? `ffmpeg: <b style="color:var(--keep)">OK</b>${S.ffmpeg.rubberband ? ' · rubberband' : ''}`
+    : `ffmpeg: <b style="color:var(--cut)">${t('st.ffmpegMissing')}</b>`;
+}
+
+// ================= language =================
+function setLanguage(lang) {
+  if (!I18N[lang]) return;
+  LANG = lang;
+  localStorage.setItem('audiocut-lang', lang);
+  $('langSelect').value = lang;
+  applyI18n();
+  refreshFxLabels();
+  updateStatus();
+  if (S.ffmpegChecked) updateFfmpegStatus();
+  if (!$('silenceModal').classList.contains('hidden')) openSilence();
+  if (previewPlayer.buffer) previewPlayer.updateUI();
+  else if ($('prevTime').textContent !== '—') $('prevTime').textContent = t('preview.changed');
+  window.api.setLang(lang);
+}
+$('langSelect').addEventListener('change', (e) => { setLanguage(e.target.value); e.target.blur(); });

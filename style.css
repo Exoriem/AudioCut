@@ -140,3 +140,6 @@ kbd { background: #101217; border: 1px solid var(--line); border-bottom-width: 2
 .fx.sub { margin: -2px 0 4px 22px; transition: opacity .15s; }
 .fx.sub.off { opacity: .35; pointer-events: none; }
 .fx .hint { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: -2px; }
+
+.lang { padding: 5px 4px; margin-right: 4px; cursor: pointer; width: 68px; }
+.lang option { background: var(--panel); }
