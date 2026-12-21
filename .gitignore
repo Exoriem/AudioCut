@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+test/*.mp3
+test/*.wav
+ffmpeg.exe
+bin/

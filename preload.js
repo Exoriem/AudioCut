@@ -1,0 +1,17 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  ffmpegInfo: () => ipcRenderer.invoke('ffmpeg:info'),
+  openDialog: () => ipcRenderer.invoke('dialog:open'),
+  saveDialog: (opts) => ipcRenderer.invoke('dialog:save', opts),
+  readFile: (p) => ipcRenderer.invoke('file:read', p),
+  probe: (p) => ipcRenderer.invoke('file:probe', p),
+  decode: (p) => ipcRenderer.invoke('file:decode', p),
+  renderPreview: (job) => ipcRenderer.invoke('render:preview', job),
+  renderExport: (job) => ipcRenderer.invoke('render:export', job),
+  cancelRender: () => ipcRenderer.invoke('render:cancel'),
+  showInFolder: (p) => ipcRenderer.invoke('shell:show', p),
+  pathForFile: (f) => webUtils.getPathForFile(f),
+  onProgress: (cb) => ipcRenderer.on('render:progress', (_e, d) => cb(d)),
+  onOpenPath: (cb) => ipcRenderer.on('open-path', (_e, p) => cb(p)),
+});

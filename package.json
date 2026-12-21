@@ -1,0 +1,17 @@
+{
+  "name": "audiocut",
+  "productName": "AudioCut",
+  "version": "1.0.0",
+  "description": "Szybkie narzędzie do cięcia audio",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-packager . AudioCut --platform=win32 --arch=x64 --out=dist --overwrite --icon=icon.ico --ignore=^/dist --ignore=^/test --ignore=^/tools"
+  },
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2"
+  }
+}

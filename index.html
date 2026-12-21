@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:;">
+<title>AudioCut</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="toolbar">
+    <div class="brand">✂ AudioCut</div>
+    <button id="btnOpen" class="btn primary" title="Otwórz plik (Ctrl+O)">📂 Otwórz</button>
+    <div class="sep"></div>
+    <button id="btnPlay" class="btn icon" title="Odtwórz / pauza (Spacja)">▶</button>
+    <button id="btnStop" class="btn icon" title="Stop (powrót do początku)">■</button>
+    <div class="time" id="timeDisplay">0:00.000 <span>/ 0:00.000</span></div>
+    <div class="vol">
+      <span>🔊</span><input type="range" id="monitorVol" min="0" max="1.5" step="0.01" value="1" title="Głośność odsłuchu">
+    </div>
+    <div class="sep"></div>
+    <button id="btnUndo" class="btn" title="Cofnij (Ctrl+Z)">↶ Cofnij</button>
+    <button id="btnRedo" class="btn" title="Ponów (Ctrl+Y)">↷ Ponów</button>
+    <div class="sep"></div>
+    <button id="btnZoomOut" class="btn icon" title="Oddal (-)">−</button>
+    <button id="btnZoomIn" class="btn icon" title="Przybliż (+)">+</button>
+    <button id="btnZoomFit" class="btn" title="Cały plik (0)">⤢ Całość</button>
+    <button id="btnZoomSel" class="btn" title="Przybliż do zaznaczenia (Z)">⌖ Zaznaczenie</button>
+    <div class="spacer"></div>
+    <button id="btnHelp" class="btn" title="Skróty klawiszowe">⌨ Skróty</button>
+  </header>
+
+  <div class="main">
+    <section class="editor">
+      <div class="fileinfo" id="fileInfo">Przeciągnij plik audio lub kliknij „Otwórz”</div>
+
+      <div class="timeline" id="timeline">
+        <canvas id="ruler" height="26"></canvas>
+        <canvas id="wave"></canvas>
+        <div id="dropZone" class="dropzone">
+          <div>
+            <div class="big">🎵</div>
+            <div>Upuść tutaj plik audio (lub wideo)</div>
+            <div class="muted">MP3, WAV, FLAC, OGG, M4A, OPUS, WMA, MP4…</div>
+          </div>
+        </div>
+      </div>
+      <canvas id="overview" height="46"></canvas>
+
+      <div class="editbar">
+        <div class="selbox">
+          <label>Od <input id="selStart" type="text" spellcheck="false"></label>
+          <label>Do <input id="selEnd" type="text" spellcheck="false"></label>
+          <span class="muted" id="selLen">—</span>
+          <button id="btnSetIn" class="btn small" title="Początek zaznaczenia w miejscu kursora (I)">[ I</button>
+          <button id="btnSetOut" class="btn small" title="Koniec zaznaczenia w miejscu kursora (O)">O ]</button>
+        </div>
+        <div class="sep"></div>
+        <button id="btnCut" class="btn danger" title="Usuń zaznaczony fragment (Delete)">✂ Usuń zaznaczenie</button>
+        <button id="btnKeep" class="btn keep" title="Zostaw tylko zaznaczenie (K)">✔ Zostaw tylko to</button>
+        <button id="btnRestore" class="btn" title="Przywróć usunięte w zaznaczeniu (R)">⟲ Przywróć</button>
+        <button id="btnInvert" class="btn" title="Zamień usunięte z zostawionymi">⇄ Odwróć</button>
+        <button id="btnClear" class="btn" title="Usuń wszystkie cięcia">✖ Wyczyść cięcia</button>
+        <button id="btnSilence" class="btn" title="Automatycznie wykryj i usuń ciszę">🔇 Usuń ciszę…</button>
+      </div>
+
+      <div class="togglebar">
+        <label class="chk"><input type="checkbox" id="optSkip" checked> Pomijaj usunięte przy odtwarzaniu</label>
+        <label class="chk"><input type="checkbox" id="optLoop"> Zapętl zaznaczenie (L)</label>
+        <label class="chk"><input type="checkbox" id="optFollow" checked> Śledź kursor</label>
+        <label class="chk"><input type="checkbox" id="optSnap" checked> Przyciągaj do cięć</label>
+        <div class="spacer"></div>
+        <div class="legend"><i class="k"></i> zostaje <i class="r"></i> usunięte <i class="s"></i> zaznaczenie</div>
+      </div>
+
+      <div class="previewbar" id="previewBar">
+        <div class="ptitle">Podgląd wyniku</div>
+        <button id="btnPrevPlay" class="btn icon" disabled>▶</button>
+        <input type="range" id="prevSeek" min="0" max="1000" value="0" disabled>
+        <div class="time small" id="prevTime">—</div>
+        <button id="btnPrevRender" class="btn accent" title="Wyrenderuj wynik z efektami i odsłuchaj (P)">🎧 Renderuj podgląd</button>
+      </div>
+
+      <div class="status" id="status">
+        <span id="stOrig">Oryginał: —</span>
+        <span id="stKept">Po cięciu: —</span>
+        <span id="stOut">Wynik: —</span>
+        <span id="stSegs">Fragmenty: —</span>
+        <div class="spacer"></div>
+        <span id="stFfmpeg">ffmpeg: …</span>
+      </div>
+    </section>
+
+    <aside class="side">
+      <div class="side-scroll">
+      <h3>Efekty <button id="btnFxReset" class="btn small ghost" title="Resetuj efekty">reset</button></h3>
+
+      <div class="fx">
+        <div class="fxrow"><span>Prędkość</span><output id="oSpeed">1.00×</output></div>
+        <input type="range" id="fxSpeed" min="0.5" max="2" step="0.01" value="1">
+      </div>
+      <div class="fx">
+        <div class="fxrow"><span>Wysokość (pitch)</span><output id="oPitch">0 półt.</output></div>
+        <input type="range" id="fxPitch" min="-12" max="12" step="0.5" value="0">
+        <label class="chk small"><input type="checkbox" id="fxFormant"> Zachowaj barwę głosu (formanty)</label>
+      </div>
+      <div class="fx">
+        <div class="fxrow"><span>Głośność</span><output id="oVolume">0 dB</output></div>
+        <input type="range" id="fxVolume" min="-20" max="20" step="0.5" value="0">
+      </div>
+      <div class="fx two">
+        <div>
+          <div class="fxrow"><span>Bas</span><output id="oBass">0 dB</output></div>
+          <input type="range" id="fxBass" min="-12" max="12" step="0.5" value="0">
+        </div>
+        <div>
+          <div class="fxrow"><span>Soprany</span><output id="oTreble">0 dB</output></div>
+          <input type="range" id="fxTreble" min="-12" max="12" step="0.5" value="0">
+        </div>
+      </div>
+      <div class="fx two">
+        <div>
+          <div class="fxrow"><span>Fade in</span><output id="oFadeIn">0 s</output></div>
+          <input type="range" id="fxFadeIn" min="0" max="10" step="0.1" value="0">
+        </div>
+        <div>
+          <div class="fxrow"><span>Fade out</span><output id="oFadeOut">0 s</output></div>
+          <input type="range" id="fxFadeOut" min="0" max="10" step="0.1" value="0">
+        </div>
+      </div>
+      <div class="fx">
+        <div class="fxrow"><span>Wygładzanie cięć</span><output id="oSmooth">10 ms</output></div>
+        <input type="range" id="fxSmooth" min="0" max="100" step="1" value="10">
+      </div>
+
+      <div class="checks">
+        <label class="chk"><input type="checkbox" id="fxNormalize"> Normalizuj głośność (−16 LUFS)</label>
+        <label class="chk"><input type="checkbox" id="fxDenoise"> Redukcja szumu</label>
+        <div class="fx sub" id="denoiseBox">
+          <div class="fxrow"><span>Siła redukcji</span><output id="oDenoiseAmt">12 dB</output></div>
+          <input type="range" id="fxDenoiseAmt" min="2" max="40" step="1" value="12">
+          <div class="hint"><span>delikatnie</span><span>mocno</span></div>
+        </div>
+        <label class="chk"><input type="checkbox" id="fxHighpass"> Usuń dudnienie (filtr 80 Hz)</label>
+        <label class="chk"><input type="checkbox" id="fxCompressor"> Kompresor (wyrównanie)</label>
+        <label class="chk"><input type="checkbox" id="fxLimiter"> Limiter (anty-przester)</label>
+        <label class="chk"><input type="checkbox" id="fxMono"> Mono</label>
+        <label class="chk"><input type="checkbox" id="fxReverse"> Odwróć (od tyłu)</label>
+      </div>
+
+      </div>
+      <div class="side-export">
+      <h3>Eksport</h3>
+      <div class="exportgrid">
+        <label>Format
+          <select id="exFormat">
+            <option value="mp3">MP3</option>
+            <option value="wav">WAV</option>
+            <option value="flac">FLAC</option>
+            <option value="m4a">M4A (AAC)</option>
+            <option value="ogg">OGG</option>
+            <option value="opus">Opus</option>
+          </select>
+        </label>
+        <label>Jakość
+          <select id="exBitrate">
+            <option value="96">96 kbps</option>
+            <option value="128">128 kbps</option>
+            <option value="192" selected>192 kbps</option>
+            <option value="256">256 kbps</option>
+            <option value="320">320 kbps</option>
+          </select>
+        </label>
+        <label>Próbkowanie
+          <select id="exRate">
+            <option value="">jak oryginał</option>
+            <option value="44100">44.1 kHz</option>
+            <option value="48000">48 kHz</option>
+            <option value="22050">22.05 kHz</option>
+          </select>
+        </label>
+      </div>
+      <label class="chk"><input type="checkbox" id="exSeparate"> Każdy fragment jako osobny plik</label>
+      <label class="chk"><input type="checkbox" id="exSelOnly"> Eksportuj tylko zaznaczenie</label>
+      <button id="btnExport" class="btn primary wide" title="Ctrl+E">💾 Eksportuj…</button>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div class="modal hidden" id="progressModal">
+  <div class="card">
+    <div id="progLabel">Przetwarzanie…</div>
+    <div class="progress"><div id="progFill"></div></div>
+    <div class="row"><span id="progPct">0%</span><button id="btnCancel" class="btn">Anuluj</button></div>
+  </div>
+</div>
+
+<div class="modal hidden" id="silenceModal">
+  <div class="card">
+    <h3>Usuń ciszę automatycznie</h3>
+    <p class="muted" id="silScope">Cały plik</p>
+    <label class="field">Próg ciszy <span><input type="range" id="silThresh" min="-70" max="-15" step="1" value="-40"><output id="oSilThresh">-40 dB</output></span></label>
+    <label class="field">Minimalna długość ciszy <span><input type="range" id="silMin" min="0.1" max="5" step="0.05" value="0.6"><output id="oSilMin">0.60 s</output></span></label>
+    <label class="field">Zostaw margines <span><input type="range" id="silPad" min="0" max="0.5" step="0.01" value="0.12"><output id="oSilPad">0.12 s</output></span></label>
+    <p class="muted" id="silResult"></p>
+    <div class="row right">
+      <button id="silCancel" class="btn">Anuluj</button>
+      <button id="silApply" class="btn primary">Usuń ciszę</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="helpModal">
+  <div class="card wide">
+    <h3>Skróty i obsługa</h3>
+    <div class="helpgrid">
+      <kbd>Spacja</kbd><span>Odtwórz / pauza</span>
+      <kbd>Klik</kbd><span>Ustaw kursor</span>
+      <kbd>Przeciągnij</kbd><span>Zaznacz fragment (krawędzie zaznaczenia można przesuwać)</span>
+      <kbd>Shift + klik</kbd><span>Rozszerz zaznaczenie</span>
+      <kbd>Dwuklik</kbd><span>Zaznacz cały fragment między cięciami</span>
+      <kbd>Kółko</kbd><span>Przybliż / oddal</span>
+      <kbd>Shift + kółko</kbd><span>Przewijaj w poziomie</span>
+      <kbd>I / O</kbd><span>Początek / koniec zaznaczenia w miejscu kursora</span>
+      <kbd>Delete</kbd><span>Usuń zaznaczenie</span>
+      <kbd>K</kbd><span>Zostaw tylko zaznaczenie</span>
+      <kbd>R</kbd><span>Przywróć usunięte w zaznaczeniu</span>
+      <kbd>L</kbd><span>Zapętlanie zaznaczenia</span>
+      <kbd>Z</kbd><span>Przybliż do zaznaczenia</span>
+      <kbd>0</kbd><span>Pokaż cały plik</span>
+      <kbd>+ / −</kbd><span>Zoom</span>
+      <kbd>← / →</kbd><span>Kursor o 1 s (Shift: 5 s, Alt: 0.05 s)</span>
+      <kbd>Home / End</kbd><span>Początek / koniec</span>
+      <kbd>Esc</kbd><span>Usuń zaznaczenie / zatrzymaj</span>
+      <kbd>P</kbd><span>Renderuj podgląd wyniku z efektami</span>
+      <kbd>Ctrl+Z / Ctrl+Y</kbd><span>Cofnij / ponów</span>
+      <kbd>Ctrl+O / Ctrl+E</kbd><span>Otwórz / eksportuj</span>
+    </div>
+    <div class="row right"><button id="helpClose" class="btn primary">OK</button></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="renderer.js"></script>
+</body>
+</html>
