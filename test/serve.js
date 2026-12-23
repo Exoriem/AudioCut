@@ -1,7 +1,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), { execFile } = require('child_process');
 const g = require('../graph');
 const root = path.join(__dirname, '..');
-const types = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.mp3':'audio/mpeg', '.wav':'audio/wav' };
+const types = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.mp3':'audio/mpeg', '.wav':'audio/wav', '.png':'image/png' };
 http.createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/render') {
     let body=''; req.on('data', d => body += d); req.on('end', () => {

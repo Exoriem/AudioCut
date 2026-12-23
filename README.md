@@ -3,6 +3,7 @@
 Szybkie narzędzie do wycinania fragmentów audio na Windows (Electron + ffmpeg).
 
 ## Uruchomienie
+- Gotowa aplikacja: [najnowsze wydanie](https://github.com/Exoriem/AudioCut/releases/latest) (rozpakuj .zip i uruchom `AudioCut.exe`)
 - Zbudowana aplikacja: `dist\AudioCut-win32-x64\AudioCut.exe`
 - Z kodu: `npm install`, potem `npm start`
 - Zbudowanie .exe: `npm run build` (wynik w `dist\AudioCut-win32-x64`)
@@ -29,6 +30,7 @@ i obok aplikacji — można po prostu wrzucić `ffmpeg.exe` do `dist\AudioCut-wi
 - **Renderuj podgląd** — odsłuch wyniku z efektami przed zapisem
 - Eksport: MP3 / WAV / FLAC / M4A / OGG / Opus, opcjonalnie każdy fragment jako osobny plik
 
-- Język interfejsu (polski / English) zmienia się przełącznikiem 🌐 w prawym górnym rogu i jest zapamiętywany
+- **⚙ Ustawienia** (Ctrl+,): język (polski / English), kolor fali, krok kursora, pamiętanie efektów,
+  domyślny folder i dopisek nazwy przy eksporcie, link do profilu twórcy
 
 Pełna lista skrótów: przycisk **⌨ Skróty** w aplikacji.

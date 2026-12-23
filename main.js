@@ -13,9 +13,9 @@ let lang = 'pl';
 
 // texts shown by native dialogs (renderer tells us the language)
 const MAIN_TEXT = {
-  pl: { openTitle: 'Otwórz plik audio', saveTitle: 'Zapisz plik', audioVideo: 'Audio / wideo', allFiles: 'Wszystkie pliki',
+  pl: { openTitle: 'Otwórz plik audio', saveTitle: 'Zapisz plik', folderTitle: 'Wybierz folder zapisu', audioVideo: 'Audio / wideo', allFiles: 'Wszystkie pliki',
         noFfmpegDecode: 'Brak ffmpeg – nie można zdekodować tego formatu.' },
-  en: { openTitle: 'Open audio file', saveTitle: 'Save file', audioVideo: 'Audio / video', allFiles: 'All files',
+  en: { openTitle: 'Open audio file', saveTitle: 'Save file', folderTitle: 'Choose save folder', audioVideo: 'Audio / video', allFiles: 'All files',
         noFfmpegDecode: 'ffmpeg not found – cannot decode this format.' },
 };
 const T = (k) => (MAIN_TEXT[lang] || MAIN_TEXT.pl)[k] || k;
@@ -288,4 +288,15 @@ ipcMain.handle('render:cancel', () => {
   return true;
 });
 
+// only these addresses can be opened from the UI
+const LINKS = { profile: 'https://github.com/Exoriem', repo: 'https://github.com/Exoriem/AudioCut' };
+ipcMain.handle('shell:openLink', async (_e, which) => {
+  if (!Object.hasOwn(LINKS, which)) return false;
+  try { await shell.openExternal(LINKS[which]); return true; } catch { return false; }
+});
+ipcMain.handle('app:version', () => app.getVersion());
+ipcMain.handle('dialog:folder', async (_e, current) => {
+  const r = await dialog.showOpenDialog(win, { title: T('folderTitle'), defaultPath: current || undefined, properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
 ipcMain.handle('shell:show', (_e, p) => { shell.showItemInFolder(p); return true; });

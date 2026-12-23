@@ -21,6 +21,21 @@ const S = {
 const PEAK_BLOCK = 256;
 const EPS = 1e-4;
 
+// ================= preferences (settings window) =================
+const PREF_DEFAULTS = { wave: 'green', step: 1, rememberFx: true, folder: '', suffix: '_edit', openFolder: false };
+const PREFS = { ...PREF_DEFAULTS };
+try {
+  const saved = JSON.parse(localStorage.getItem('audiocut-prefs') || '{}');
+  for (const k of Object.keys(PREF_DEFAULTS)) if (typeof saved[k] === typeof PREF_DEFAULTS[k]) PREFS[k] = saved[k];
+} catch {}
+const WAVE_COLORS = {
+  green: { base: '#3fd0a0', sel: '#9ff0d4', dim: '#2f8f72' },
+  blue: { base: '#4f9dff', sel: '#a9d0ff', dim: '#3a6fb0' },
+  purple: { base: '#a78bfa', sel: '#d6c8ff', dim: '#7561b0' },
+  gray: { base: '#b4bccb', sel: '#eef1f6', dim: '#7b8290' },
+};
+const waveColors = () => WAVE_COLORS[PREFS.wave] || WAVE_COLORS.green;
+
 // ================= utils =================
 function fmt(t, ms = true) {
   if (!isFinite(t)) t = 0;
@@ -484,7 +499,7 @@ function drawWave() {
     // very zoomed in: draw sample line
     g.lineWidth = 1.5 * dpr;
     let i0 = Math.max(0, Math.floor(start * sr) - 1), i1 = Math.min(n - 1, Math.ceil(end * sr) + 1);
-    g.strokeStyle = '#3fd0a0';
+    g.strokeStyle = waveColors().base;
     g.beginPath();
     for (let i = i0; i <= i1; i++) {
       const x = tToX(i / sr, W), y = mid - S.mono[i] * amp;
@@ -500,10 +515,11 @@ function drawWave() {
       g.stroke(); g.restore();
     }
     if (spp * sr < 0.12) {
-      g.fillStyle = '#3fd0a0';
+      g.fillStyle = waveColors().base;
       for (let i = i0; i <= i1; i++) g.fillRect(tToX(i / sr, W) - 2, mid - S.mono[i] * amp - 2, 4, 4);
     }
   } else {
+    const wc = waveColors();
     const selA = S.sel ? S.sel.a : -1, selB = S.sel ? S.sel.b : -1;
     for (let x = 0; x < W; x++) {
       const t0 = start + x * spp, t1 = t0 + spp;
@@ -514,7 +530,7 @@ function drawWave() {
       const [mn, mx] = columnMinMax(t0, t1, sr, n);
       let y0 = mid - mx * amp, y1 = mid - mn * amp;
       if (y1 - y0 < 1) { y0 = mid - 0.5; y1 = mid + 0.5; }
-      g.fillStyle = isRem ? (inSel ? '#d8737c' : '#8a3a44') : (inSel ? '#9ff0d4' : '#3fd0a0');
+      g.fillStyle = isRem ? (inSel ? '#d8737c' : '#8a3a44') : (inSel ? wc.sel : wc.base);
       g.fillRect(x, y0, 1, y1 - y0);
     }
   }
@@ -612,7 +628,7 @@ function drawOverview() {
       while (ri < S.removed.length && S.removed[ri][1] <= tc) ri++;
       const isRem = ri < S.removed.length && S.removed[ri][0] <= tc;
       const [mn, mx] = columnMinMax(t0, t0 + spp, sr, n);
-      o.fillStyle = isRem ? '#6b2f37' : '#2f8f72';
+      o.fillStyle = isRem ? '#6b2f37' : waveColors().dim;
       const dg = (S.displayGain || 1) * 0.9, y0 = mid - mx * mid * dg, y1 = mid - mn * mid * dg;
       o.fillRect(x, y0, 1, Math.max(1, y1 - y0));
     }
@@ -904,6 +920,7 @@ function loadSettings() {
     const o = JSON.parse(localStorage.getItem('audiocut-settings') || '{}');
     for (const [id, v] of Object.entries(o)) {
       const el = $(id); if (!el) continue;
+      if (!PREFS.rememberFx && id in FX_DEFAULTS) continue;
       if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
     }
   } catch {}
@@ -1014,8 +1031,9 @@ async function doExport() {
   if (!S.ffmpeg.found) { toast(t('m.exportNeedsFfmpeg'), true, 8000); return; }
   const segs = exportSegments(); if (!segs) return;
   const ext = $('exFormat').value;
-  const base = S.path.replace(/\.[^.\\/]+$/, '');
-  const out = await window.api.saveDialog({ defaultPath: `${base}_edit.${ext}`, ext });
+  let base = S.path.replace(/\.[^.\\/]+$/, '');
+  if (PREFS.folder) base = PREFS.folder.replace(/[\\/]+$/, '') + '\\' + base.split(/[\\/]/).pop();
+  const out = await window.api.saveDialog({ defaultPath: `${base}${PREFS.suffix}.${ext}`, ext });
   if (!out) return;
   if (out.toLowerCase() === S.path.toLowerCase()) { toast(t('m.noOverwrite'), true); return; }
   player.pause(); previewPlayer.stop();
@@ -1032,6 +1050,7 @@ async function doExport() {
   const what = res.outputs.length > 1 ? t('m.nFiles', { n: res.outputs.length }) : escapeHtml(res.outputs[0].split(/[\\/]/).pop());
   el.innerHTML = `${t('m.saved', { what, secs })} &nbsp; <a id="showOut">${t('m.showInFolder')}</a>`;
   $('showOut').onclick = () => window.api.showInFolder(res.outputs[0]);
+  if (PREFS.openFolder) window.api.showInFolder(res.outputs[0]);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 8000);
 }
@@ -1146,14 +1165,16 @@ window.addEventListener('keydown', (e) => {
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' && e.target.type === 'text') return;
   if (tag === 'select') return;
-  const modal = !$('silenceModal').classList.contains('hidden') || !$('helpModal').classList.contains('hidden');
+  const modal = !$('silenceModal').classList.contains('hidden') || !$('helpModal').classList.contains('hidden') || !$('settingsModal').classList.contains('hidden');
   if (e.key === 'Escape') {
     $('silenceModal').classList.add('hidden'); $('helpModal').classList.add('hidden');
+    if (!$('settingsModal').classList.contains('hidden')) cancelSettings();
     if (!modal) { if (S.sel) { S.sel = null; updateSelInputs(); draw(); } else player.pause(); }
     return;
   }
   if (modal || !$('progressModal').classList.contains('hidden')) return;
   const k = e.key.toLowerCase();
+  if (e.ctrlKey && k === ',') { e.preventDefault(); openSettings(); return; }
   if (e.ctrlKey && k === 'o') { e.preventDefault(); $('btnOpen').click(); return; }
   if (e.ctrlKey && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
   if (e.ctrlKey && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
@@ -1168,7 +1189,7 @@ window.addEventListener('keydown', (e) => {
     case 'Delete': case 'Backspace': e.preventDefault(); opCut(); break;
     case 'ArrowLeft': case 'ArrowRight': {
       e.preventDefault();
-      const d = (e.shiftKey ? 5 : e.altKey ? 0.05 : 1) * (e.key === 'ArrowLeft' ? -1 : 1);
+      const d = (e.altKey ? 0.05 : PREFS.step * (e.shiftKey ? 5 : 1)) * (e.key === 'ArrowLeft' ? -1 : 1);
       seek(S.playhead + d);
       if (!isInView(S.playhead)) { const w = S.view.end - S.view.start; setView(S.playhead - w / 2, S.playhead + w / 2); draw(); }
       break;
@@ -1223,6 +1244,7 @@ function setLanguage(lang) {
   localStorage.setItem('audiocut-lang', lang);
   $('langSelect').value = lang;
   applyI18n();
+  refreshPrefsUI();
   refreshFxLabels();
   updateStatus();
   if (S.ffmpegChecked) updateFfmpegStatus();
@@ -1232,3 +1254,70 @@ function setLanguage(lang) {
   window.api.setLang(lang);
 }
 $('langSelect').addEventListener('change', (e) => { setLanguage(e.target.value); e.target.blur(); });
+
+// ================= settings window =================
+function refreshPrefsUI() {
+  $('setWave').value = PREFS.wave;
+  $('setStep').value = String(PREFS.step);
+  $('setRememberFx').checked = PREFS.rememberFx;
+  $('setSuffix').value = PREFS.suffix;
+  $('setOpenFolder').checked = PREFS.openFolder;
+  $('setFolderPath').textContent = PREFS.folder || t('set.folder.source');
+  $('setFolderPath').title = PREFS.folder;
+  $('setFolderClear').classList.toggle('hidden', !PREFS.folder);
+  document.querySelector('[data-i18n="h.arrows"]').textContent = t('h.arrows', { step: PREFS.step });
+  document.documentElement.style.setProperty('--wave', waveColors().base);
+}
+function setPref(key, value) {
+  PREFS[key] = value;
+  localStorage.setItem('audiocut-prefs', JSON.stringify(PREFS));
+  refreshPrefsUI();
+  if (key === 'wave') { ovCache = null; draw(); }
+}
+// changes are visible at once; Cancel brings back the state from when the window was opened
+let settingsBackup = null;
+function openSettings() {
+  settingsBackup = { prefs: { ...PREFS }, lang: LANG };
+  refreshPrefsUI();
+  showSettingsTab('general');
+  $('settingsModal').classList.remove('hidden');
+}
+function closeSettings() {
+  settingsBackup = null;
+  $('settingsModal').classList.add('hidden');
+}
+function cancelSettings() {
+  if (settingsBackup) {
+    const { prefs, lang } = settingsBackup;
+    for (const [k, v] of Object.entries(prefs)) if (PREFS[k] !== v) setPref(k, v);
+    if (lang !== LANG) setLanguage(lang);
+  }
+  closeSettings();
+}
+function showSettingsTab(name) {
+  document.querySelectorAll('#settingsModal .tab').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === name);
+    b.setAttribute('aria-selected', b.dataset.tab === name);
+  });
+  document.querySelectorAll('#settingsModal .tabpane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== name));
+}
+document.querySelectorAll('#settingsModal .tab').forEach((b) => { b.onclick = () => showSettingsTab(b.dataset.tab); });
+async function openLink(which) {
+  if (!(await window.api.openLink(which))) toast(t('m.linkFailed'), true);
+}
+$('btnSettings').onclick = openSettings;
+$('setSave').onclick = closeSettings;
+$('setCancel').onclick = cancelSettings;
+$('setX').onclick = cancelSettings;
+$('setWave').addEventListener('change', (e) => { setPref('wave', e.target.value); e.target.blur(); });
+$('setStep').addEventListener('change', (e) => { setPref('step', +e.target.value); e.target.blur(); });
+$('setRememberFx').addEventListener('change', (e) => setPref('rememberFx', e.target.checked));
+$('setOpenFolder').addEventListener('change', (e) => setPref('openFolder', e.target.checked));
+// characters Windows does not allow in file names are dropped
+$('setSuffix').addEventListener('change', (e) => setPref('suffix', e.target.value.replace(/[\\/:*?"<>|]/g, '').trimEnd()));
+$('setFolderPick').onclick = async () => { const p = await window.api.pickFolder(PREFS.folder); if (p) setPref('folder', p); };
+$('setFolderClear').onclick = () => setPref('folder', '');
+$('setReset').onclick = () => { for (const [k, v] of Object.entries(PREF_DEFAULTS)) setPref(k, v); };
+$('linkProfile').onclick = (e) => { e.preventDefault(); openLink('profile'); };
+$('linkRepo').onclick = (e) => { e.preventDefault(); openLink('repo'); };
+window.api.appVersion().then((v) => { $('appVersion').textContent = v; });

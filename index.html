@@ -27,11 +27,8 @@
     <button id="btnZoomFit" class="btn" data-i18n="zoomFit" data-i18n-title="zoomFit.title"></button>
     <button id="btnZoomSel" class="btn" data-i18n="zoomSel" data-i18n-title="zoomSel.title"></button>
     <div class="spacer"></div>
-    <select id="langSelect" class="lang" data-i18n-title="lang.title">
-      <option value="pl">🌐 PL – Polski</option>
-      <option value="en">🌐 EN – English</option>
-    </select>
     <button id="btnHelp" class="btn" data-i18n="help" data-i18n-title="help.title"></button>
+    <button id="btnSettings" class="btn icon" data-i18n-title="set.button.title">⚙</button>
   </header>
 
   <div class="main">
@@ -242,6 +239,78 @@
       <kbd>Ctrl+O / Ctrl+E</kbd><span data-i18n="h.openExport"></span>
     </div>
     <div class="row right"><button id="helpClose" class="btn primary">OK</button></div>
+  </div>
+</div>
+
+<div class="modal hidden" id="settingsModal">
+  <div class="card settings" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <header class="set-head">
+      <h3 id="setTitle" data-i18n="set.title"></h3>
+      <button id="setX" class="set-x" data-i18n-title="cancel">✕</button>
+    </header>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" role="tab" data-tab="general" data-i18n="set.general"></button>
+      <button class="tab" role="tab" data-tab="export" data-i18n="ex.title"></button>
+      <button class="tab" role="tab" data-tab="about" data-i18n="set.about"></button>
+    </nav>
+    <div class="set-body">
+    <section class="tabpane" data-pane="general">
+    <label class="setrow"><span data-i18n="set.lang"></span>
+      <select id="langSelect">
+        <option value="pl">Polski</option>
+        <option value="en">English</option>
+      </select>
+    </label>
+    <label class="setrow"><span data-i18n="set.wave"></span>
+      <select id="setWave">
+        <option value="green" data-i18n="set.wave.green"></option>
+        <option value="blue" data-i18n="set.wave.blue"></option>
+        <option value="purple" data-i18n="set.wave.purple"></option>
+        <option value="gray" data-i18n="set.wave.gray"></option>
+      </select>
+    </label>
+    <label class="setrow"><span data-i18n="set.step"></span>
+      <select id="setStep">
+        <option value="0.1">0.1 s</option>
+        <option value="0.5">0.5 s</option>
+        <option value="1">1 s</option>
+        <option value="2">2 s</option>
+        <option value="5">5 s</option>
+      </select>
+    </label>
+    <label class="setrow"><span data-i18n="set.rememberFx"></span><input type="checkbox" id="setRememberFx"></label>
+    </section>
+    <section class="tabpane hidden" data-pane="export">
+    <div class="setrow"><span data-i18n="set.folder"></span>
+      <span class="folder">
+        <span id="setFolderPath" class="muted"></span>
+        <button id="setFolderPick" class="btn small" data-i18n="set.folder.pick"></button>
+        <button id="setFolderClear" class="btn small ghost" data-i18n-title="set.folder.clear">✖</button>
+      </span>
+    </div>
+    <label class="setrow"><span data-i18n="set.suffix"></span><input type="text" id="setSuffix" maxlength="40" spellcheck="false"></label>
+    <label class="setrow"><span data-i18n="set.openFolder"></span><input type="checkbox" id="setOpenFolder"></label>
+    </section>
+    <section class="tabpane about hidden" data-pane="about">
+      <img src="icon.png" alt="" class="about-icon">
+      <div class="about-name">AudioCut</div>
+      <div class="about-ver"><span data-i18n="set.version"></span> <span id="appVersion"></span></div>
+      <p class="about-desc" data-i18n="set.desc"></p>
+      <div class="about-card">
+        <div><span class="muted" data-i18n="set.author"></span> <b>Exoriem</b></div>
+        <a href="#" id="linkProfile">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+          https://github.com/Exoriem</a>
+      </div>
+      <p class="about-foot"><span data-i18n="set.built"></span> <a href="#" id="linkRepo" data-i18n="set.repo"></a></p>
+    </section>
+    </div>
+    <footer class="set-foot">
+      <button id="setReset" class="btn ghost" data-i18n="set.reset"></button>
+      <div class="spacer"></div>
+      <button id="setCancel" class="btn" data-i18n="cancel"></button>
+      <button id="setSave" class="btn primary" data-i18n="set.save"></button>
+    </footer>
   </div>
 </div>
 
