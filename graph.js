@@ -10,19 +10,29 @@ function atempoChain(f) {
 
 const r6 = (n) => Number(n).toFixed(6);
 
-// Build filtergraph for a list of [start,end] segments plus effects
+// Build filtergraph for a list of [start,end] segments (sorted, not overlapping) plus effects.
+// The input is split once at every cut (asegment), so the cost does not grow with the number of cuts.
 function buildFilter(segments, fx, srcRate, hasRubberband) {
-  const parts = [];
-  const labels = [];
   const fade = Math.max(0, (fx.smoothMs || 0) / 1000);
+  const times = [];
+  const pieces = [];   // index into segments, or -1 for a removed part
+  let cur = 0;
   segments.forEach(([s, e], i) => {
-    const len = e - s;
-    let f = `[0:a]atrim=start=${r6(s)}:end=${r6(e)},asetpts=PTS-STARTPTS`;
+    if (r6(s) !== r6(cur)) { times.push(r6(s)); pieces.push(-1); }
+    times.push(r6(e)); pieces.push(i);
+    cur = e;
+  });
+  pieces.push(-1);     // whatever is left after the last segment
+  const parts = [`[0:a]asegment=timestamps=${times.join('|')}${pieces.map((_, n) => `[p${n}]`).join('')}`];
+  const labels = [];
+  pieces.forEach((i, n) => {
+    if (i < 0) { parts.push(`[p${n}]anullsink`); return; }
+    const len = segments[i][1] - segments[i][0];
+    let f = `[p${n}]asetpts=PTS-STARTPTS`;
     if (fade > 0 && len > fade * 3) {
       f += `,afade=t=in:st=0:d=${r6(fade)},afade=t=out:st=${r6(len - fade)}:d=${r6(fade)}`;
     }
-    f += `[s${i}]`;
-    parts.push(f);
+    parts.push(`${f}[s${i}]`);
     labels.push(`[s${i}]`);
   });
   parts.push(`${labels.join('')}concat=n=${segments.length}:v=0:a=1[c]`);

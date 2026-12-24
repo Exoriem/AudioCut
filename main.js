@@ -8,15 +8,20 @@ const graph = require('./graph');
 let win;
 let ffmpegPath = null;
 let hasRubberband = false;
-let currentProc = null;
+let ffmpegReady = Promise.resolve();
+const procs = new Set();   // running ffmpeg processes
+let tmpCounter = 0;
+const tmpFile = (name, ext) => path.join(os.tmpdir(), `audiocut_${name}_${process.pid}_${Date.now()}_${++tmpCounter}.${ext}`);
 let lang = 'pl';
 
 // texts shown by native dialogs (renderer tells us the language)
 const MAIN_TEXT = {
   pl: { openTitle: 'Otwórz plik audio', saveTitle: 'Zapisz plik', folderTitle: 'Wybierz folder zapisu', audioVideo: 'Audio / wideo', allFiles: 'Wszystkie pliki',
-        noFfmpegDecode: 'Brak ffmpeg – nie można zdekodować tego formatu.' },
+        noFfmpeg: 'Nie znaleziono ffmpeg.', overwrite: 'Zastąp', cancel: 'Anuluj',
+        overwriteMsg: 'Pliki o tych nazwach już istnieją ({n}). Zastąpić je?', noFfmpegDecode: 'Brak ffmpeg – nie można zdekodować tego formatu.' },
   en: { openTitle: 'Open audio file', saveTitle: 'Save file', folderTitle: 'Choose save folder', audioVideo: 'Audio / video', allFiles: 'All files',
-        noFfmpegDecode: 'ffmpeg not found – cannot decode this format.' },
+        noFfmpeg: 'ffmpeg not found.', overwrite: 'Replace', cancel: 'Cancel',
+        overwriteMsg: 'Files with these names already exist ({n}). Replace them?', noFfmpegDecode: 'ffmpeg not found – cannot decode this format.' },
 };
 const T = (k) => (MAIN_TEXT[lang] || MAIN_TEXT.pl)[k] || k;
 let cancelled = false;
@@ -115,10 +120,9 @@ if (!app.requestSingleInstanceLock()) {
     if (p) win.webContents.send('open-path', p);
   });
 
-  app.whenReady().then(async () => {
-    await initFfmpeg();
-    createWindow();
-  });
+  // the window does not wait for ffmpeg: handlers that need it await ffmpegReady
+  ffmpegReady = initFfmpeg();
+  app.whenReady().then(createWindow);
 }
 app.on('window-all-closed', () => app.quit());
 
@@ -126,7 +130,7 @@ app.on('window-all-closed', () => app.quit());
 function runFfmpeg(args, { duration = 0, onProgress } = {}) {
   return new Promise((resolve) => {
     const proc = spawn(ffmpegPath, args, { windowsHide: true });
-    currentProc = proc;
+    procs.add(proc);
     let stderr = '';
     let outBuf = '';
     proc.stdout.on('data', (d) => {
@@ -145,29 +149,29 @@ function runFfmpeg(args, { duration = 0, onProgress } = {}) {
       stderr += d.toString();
       if (stderr.length > 200000) stderr = stderr.slice(-100000);
     });
-    proc.on('error', (e) => { currentProc = null; resolve({ code: -1, stderr: String(e) }); });
-    proc.on('close', (code) => { currentProc = null; resolve({ code, stderr }); });
+    proc.on('error', (e) => { procs.delete(proc); resolve({ code: -1, stderr: String(e) }); });
+    proc.on('close', (code) => { procs.delete(proc); resolve({ code, stderr }); });
   });
 }
 
 function graphArgs(fg) {
   // long filtergraphs go to a file to avoid the Windows command line limit
   if (fg.length < 6000) return { args: ['-filter_complex', fg], tmp: null };
-  const tmp = path.join(os.tmpdir(), `audiocut_graph_${Date.now()}.txt`);
+  const tmp = tmpFile('graph', 'txt');
   fs.writeFileSync(tmp, fg, 'utf8');
   return { args: ['-/filter_complex', tmp], tmp };
 }
 
-async function renderOne({ input, segments, fx, srcRate, output, fmt, opts, onProgress }) {
+async function renderOne({ input, inputArgs = [], segments, fx, srcRate, output, fmt, opts, onProgress, metadataFrom = null }) {
   const { graph: fg, outLen } = graph.buildFilter(segments, fx, srcRate, hasRubberband);
   const g = graphArgs(fg);
-  const args = ['-hide_banner', '-y', '-i', input, ...g.args, '-map', '[out]', '-vn'];
-  if (fmt !== 'wav-preview') args.push('-map_metadata', '0');
+  const args = ['-hide_banner', '-y', ...inputArgs, '-i', input, ...(metadataFrom ? ['-i', metadataFrom] : []), ...g.args, '-map', '[out]', '-vn'];
+  if (fmt !== 'wav-preview') args.push('-map_metadata', metadataFrom ? '1' : '0');
   if (opts.sampleRate) args.push('-ar', String(opts.sampleRate));
   if (opts.mono) args.push('-ac', '1');
   if (fmt === 'wav-preview') args.push('-c:a', 'pcm_s16le', '-f', 'wav');
   else args.push(...graph.codecArgs(fmt, opts));
-  args.push('-progress', 'pipe:1', '-nostats', output);
+  args.push('-progress', 'pipe:1', '-stats_period', '0.1', '-nostats', output);
   const res = await runFfmpeg(args, { duration: outLen, onProgress });
   if (g.tmp) fs.unlink(g.tmp, () => {});
   return res;
@@ -180,7 +184,10 @@ function lastError(stderr) {
 
 // ---------- IPC ----------
 ipcMain.handle('app:setLang', (_e, l) => { if (MAIN_TEXT[l]) lang = l; return true; });
-ipcMain.handle('ffmpeg:info', () => ({ found: !!ffmpegPath, path: ffmpegPath, rubberband: hasRubberband }));
+ipcMain.handle('ffmpeg:info', async () => {
+  await ffmpegReady;
+  return { found: !!ffmpegPath, path: ffmpegPath, rubberband: hasRubberband };
+});
 
 ipcMain.handle('dialog:open', async () => {
   const r = await dialog.showOpenDialog(win, {
@@ -210,6 +217,7 @@ ipcMain.handle('file:read', async (_e, p) => {
 });
 
 ipcMain.handle('file:probe', async (_e, p) => {
+  await ffmpegReady;
   if (!ffmpegPath) return null;
   return new Promise((resolve) => {
     execFile(ffmpegPath, ['-hide_banner', '-i', p], { windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (_err, _o, stderr) => {
@@ -223,9 +231,11 @@ ipcMain.handle('file:probe', async (_e, p) => {
 
 // decode any format to wav via ffmpeg (used when Chromium can't decode the file)
 ipcMain.handle('file:decode', async (_e, p) => {
+  await ffmpegReady;
   if (!ffmpegPath) throw new Error(T('noFfmpegDecode'));
-  const tmp = path.join(os.tmpdir(), `audiocut_dec_${Date.now()}.wav`);
+  const tmp = tmpFile('dec', 'wav');
   const res = await runFfmpeg(['-hide_banner', '-y', '-i', p, '-vn', '-ac', '2', '-c:a', 'pcm_s16le', '-f', 'wav', tmp]);
+  if (res.code !== 0) fs.unlink(tmp, () => {});
   if (res.code !== 0) throw new Error(lastError(res.stderr));
   const buf = await fs.promises.readFile(tmp);
   fs.unlink(tmp, () => {});
@@ -233,9 +243,10 @@ ipcMain.handle('file:decode', async (_e, p) => {
 });
 
 ipcMain.handle('render:preview', async (_e, job) => {
-  if (!ffmpegPath) return { ok: false, error: 'Nie znaleziono ffmpeg.' };
+  await ffmpegReady;
+  if (!ffmpegPath) return { ok: false, error: T('noFfmpeg') };
   cancelled = false;
-  const tmp = path.join(os.tmpdir(), `audiocut_prev_${Date.now()}.wav`);
+  const tmp = tmpFile('prev', 'wav');
   const res = await renderOne({
     ...job, output: tmp, fmt: 'wav-preview', opts: { mono: job.opts && job.opts.mono },
     onProgress: (p) => win.webContents.send('render:progress', { p, key: 'preview' }),
@@ -247,29 +258,66 @@ ipcMain.handle('render:preview', async (_e, job) => {
   return { ok: true, data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
 });
 
+// Every segment into its own file. The source is decoded once to a temporary WAV, which can be
+// read from any point at once, and then several segments are encoded at the same time.
+async function exportSeparate(job, outs) {
+  const total = job.segments.reduce((a, [s, e]) => a + (e - s), 0);
+  const end = job.segments[job.segments.length - 1][1];
+  const send = (p, i) => win.webContents.send('render:progress', { p, key: 'exportN', i, n: outs.length });
+  let wav = null;
+  try {
+    const { bavail, bsize } = await fs.promises.statfs(os.tmpdir());
+    const need = end * (job.srcRate || 48000) * 4 * 8;   // up to 8 channels of 32-bit samples
+    if (outs.length > 2 && bavail * bsize > need * 1.5) {
+      wav = tmpFile('src', 'wav');
+      const r = await runFfmpeg(['-hide_banner', '-y', '-i', job.input, '-map', '0:a:0', '-vn', '-t', String(end + 1), '-c:a', 'pcm_f32le', '-rf64', 'auto', '-f', 'wav', '-progress', 'pipe:1', '-nostats', wav],
+        { duration: end, onProgress: (p) => send(p * 0.2, 1) });
+      if (r.code !== 0) { fs.unlink(wav, () => {}); wav = null; }
+    }
+  } catch { wav = null; }
+
+  const base = wav ? 0.2 : 0;
+  const done = new Array(outs.length).fill(0);
+  let next = 0, finished = 0, error = null;
+  const worker = async () => {
+    while (next < outs.length && !cancelled && error === null) {
+      const i = next++;
+      const [s, e] = job.segments[i];
+      const src = wav ? { input: wav, inputArgs: ['-ss', s.toFixed(6)], segments: [[0, e - s]] } : { segments: [[s, e]] };
+      const res = await renderOne({
+        ...job, ...src, output: outs[i], metadataFrom: wav ? job.input : null,
+        onProgress: (p) => { done[i] = p * (e - s); send(base + (1 - base) * done.reduce((a, b) => a + b, 0) / total, Math.min(outs.length, finished + 1)); },
+      });
+      if (cancelled || res.code !== 0) { fs.unlink(outs[i], () => {}); if (!cancelled) error ??= lastError(res.stderr); return; }
+      done[i] = e - s; finished++;
+    }
+  };
+  const lanes = Math.max(1, Math.min(4, Math.floor(os.cpus().length / 2), outs.length));
+  await Promise.all(Array.from({ length: lanes }, worker));
+  if (wav) fs.unlink(wav, () => {});
+  if (cancelled) return { ok: false, cancelled: true };
+  if (error !== null) return { ok: false, error };
+  return { ok: true, outputs: outs };
+}
+
 ipcMain.handle('render:export', async (_e, job) => {
-  if (!ffmpegPath) return { ok: false, error: 'Nie znaleziono ffmpeg.' };
+  await ffmpegReady;
+  if (!ffmpegPath) return { ok: false, error: T('noFfmpeg') };
   cancelled = false;
   const outputs = [];
   if (job.separate) {
     const { dir, name, ext } = path.parse(job.output);
-    const total = job.segments.reduce((a, [s, e]) => a + (e - s), 0);
-    let done = 0;
-    for (let i = 0; i < job.segments.length; i++) {
-      const seg = job.segments[i];
-      const out = path.join(dir, `${name}_${String(i + 1).padStart(2, '0')}${ext}`);
-      const segLen = seg[1] - seg[0];
-      const res = await renderOne({
-        ...job, segments: [seg], output: out,
-        onProgress: (p) => win.webContents.send('render:progress', {
-          p: (done + p * segLen) / total, key: 'exportN', i: i + 1, n: job.segments.length,
-        }),
+    const outs = job.segments.map((_, i) => path.join(dir, `${name}_${String(i + 1).padStart(2, '0')}${ext}`));
+    if (outs.some((o) => o.toLowerCase() === path.resolve(job.input).toLowerCase())) return { ok: false, sameAsSource: true };
+    const existing = outs.filter((o) => fs.existsSync(o));
+    if (existing.length) {
+      const r = await dialog.showMessageBox(win, {
+        type: 'warning', buttons: [T('overwrite'), T('cancel')], defaultId: 1, cancelId: 1, noLink: true,
+        message: T('overwriteMsg').replace('{n}', existing.length), detail: existing.slice(0, 5).map((o) => path.basename(o)).join('\n') + (existing.length > 5 ? '\n…' : ''),
       });
-      if (cancelled) return { ok: false, cancelled: true };
-      if (res.code !== 0) return { ok: false, error: lastError(res.stderr) };
-      done += segLen;
-      outputs.push(out);
+      if (r.response !== 0) return { ok: false, cancelled: true };
     }
+    return exportSeparate(job, outs);
   } else {
     const res = await renderOne({
       ...job,
@@ -284,7 +332,7 @@ ipcMain.handle('render:export', async (_e, job) => {
 
 ipcMain.handle('render:cancel', () => {
   cancelled = true;
-  if (currentProc) { try { currentProc.kill(); } catch {} }
+  for (const p of procs) { try { p.kill(); } catch {} }
   return true;
 });
 

@@ -1,7 +1,7 @@
 {
   "name": "audiocut",
   "productName": "AudioCut",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Szybkie narzędzie do cięcia audio",
   "main": "main.js",
   "scripts": {

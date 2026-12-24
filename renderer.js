@@ -8,9 +8,11 @@ const S = {
   buffer: null,
   duration: 0,
   srcRate: 0,
-  peaks: null,          // Float32Array [min,max,min,max,...] per PEAK_BLOCK samples (mono mix)
-  mono: null,           // Float32Array mono mix
-  removed: [],          // sorted, merged [[s,e],...]
+  chs: [],              // channel data of the buffer (not copied)
+  peaks: null,          // [Float32Array min,max,min,max,...] per 256, 4096 and 65536 samples (mono mix)
+  energy: null,         // Float32Array mean square per 10 ms window (mono mix)
+  energyWin: 1,         // samples in one energy window
+  removed: [],          // sorted, merged [[s,e],...]; never changed in place, always replaced
   undo: [],
   redo: [],
   sel: null,            // {a,b}
@@ -113,11 +115,10 @@ function commit(newRemoved, label) {
 }
 // a history entry = cuts + effect settings
 function snapshot(fx = S.fxSnap) {
-  return JSON.stringify({ removed: S.removed, fx });
+  return { removed: S.removed, fx };
 }
-function restore(str) {
-  const st = JSON.parse(str);
-  const cutsChanged = JSON.stringify(st.removed) !== JSON.stringify(S.removed);
+function restore(st) {
+  const cutsChanged = st.removed !== S.removed;
   const fxChanged = st.fx && JSON.stringify(st.fx) !== JSON.stringify(S.fxSnap);
   S.removed = st.removed;
   if (fxChanged) applyFxState(st.fx);
@@ -146,36 +147,63 @@ const ctx = new AudioContext({ latencyHint: 'interactive' });
 const master = ctx.createGain();
 master.connect(ctx.destination);
 
+// Only the next few seconds are handed to the audio engine; pump() tops them up.
+// This keeps starting and seeking instant with thousands of cuts and makes loops gapless.
+const LOOKAHEAD = 10, MAX_AHEAD = 300, PUMP_MS = 200;
 const player = {
   playing: false,
-  sources: [],
-  schedule: [],     // {s,e,t}
-  endAt: 0,
-  loopRange: null,
-
-  segmentsFrom(from) {
-    let segs = $('optSkip').checked ? kept() : [[0, S.duration]];
-    let lo = 0, hi = S.duration;
-    if ($('optLoop').checked && S.sel && S.sel.b - S.sel.a > 0.01) { lo = S.sel.a; hi = S.sel.b; }
-    this.loopRange = [lo, hi];
-    segs = intersect(segs, lo, hi);
-    if (from < lo || from >= hi - 0.005) from = lo;
-    let out = intersect(segs, from, hi);
-    if (!out.length) out = segs; // cursor after last kept part → start from beginning of range
-    return out;
-  },
+  schedule: [],     // {s,e,t,src,g} pieces handed to the audio engine
+  queue: [], qi: 0, // pieces to play and the next one to schedule
+  loop: null,       // {a,b,segs} while looping a selection
+  nextAt: 0, done: false, timer: 0, raf: 0,
 
   start(from) {
     if (!S.buffer) return;
     this.stopSources();
     if (ctx.state === 'suspended') ctx.resume();
-    const segs = this.segmentsFrom(from);
-    if (!segs.length) { toast(t('m.nothingToPlay'), true); return; }
+    let segs = $('optSkip').checked ? kept() : [[0, S.duration]];
+    let lo = 0, hi = S.duration;
+    this.loop = null;
+    if ($('optLoop').checked && S.sel && S.sel.b - S.sel.a > 0.01) {
+      lo = S.sel.a; hi = S.sel.b;
+      segs = intersect(segs, lo, hi);
+      this.loop = { a: lo, b: hi, segs };
+    }
+    if (!segs.length) { this.finish(); toast(t('m.nothingToPlay'), true); return; }
+    if (from < lo || from >= hi - 0.005) from = lo;
+    const rest = intersect(segs, from, hi);
+    this.queue = rest.length ? rest : segs; // cursor after last kept part → start from beginning of range
+    this.qi = 0;
+    this.done = false;
+    this.nextAt = ctx.currentTime + 0.04;
+    this.playing = true;
+    this.pump();
+    if (!this.timer) this.timer = setInterval(() => this.pump(), PUMP_MS);
+    if (!this.raf) this.raf = requestAnimationFrame(tick);
+    $('btnPlay').textContent = '❚❚';
+    previewPlayer.stop();
+  },
+
+  pump() {
+    if (!this.playing) return;
+    const now = ctx.currentTime;
+    // the looped selection was changed or cleared
+    if (this.loop && !dragState && (!S.sel || S.sel.a !== this.loop.a || S.sel.b !== this.loop.b)) { this.restart(); return; }
+    while (this.schedule.length > 1 && this.schedule[0].t + (this.schedule[0].e - this.schedule[0].s) < now - 0.2) {
+      const old = this.schedule.shift();
+      old.src.disconnect(); old.g.disconnect();
+    }
+    if (!this.done && this.nextAt < now) this.nextAt = now + 0.01;
     const fade = 0.006;
-    let at = ctx.currentTime + 0.04;
-    this.schedule = [];
-    for (const [s, e] of segs) {
-      const d = e - s;
+    // timers may fire only once a minute while the window is minimized
+    const ahead = document.hidden ? 90 : LOOKAHEAD, most = document.hidden ? MAX_AHEAD * 9 : MAX_AHEAD;
+    while (!this.done && this.nextAt < now + ahead && this.schedule.length < most) {
+      if (this.qi >= this.queue.length) {
+        if (!this.loop) { this.done = true; break; }
+        this.queue = this.loop.segs; this.qi = 0;
+      }
+      const [s, e] = this.queue[this.qi++];
+      const at = this.nextAt, d = e - s;
       const src = ctx.createBufferSource();
       src.buffer = S.buffer;
       const g = ctx.createGain();
@@ -187,21 +215,19 @@ const player = {
         g.gain.linearRampToValueAtTime(0, at + d);
       }
       src.start(at, s, d);
-      this.sources.push(src);
-      this.schedule.push({ s, e, t: at });
-      at += d;
+      this.schedule.push({ s, e, t: at, src, g });
+      this.nextAt = at + d;
     }
-    this.endAt = at;
-    this.playing = true;
-    $('btnPlay').textContent = '❚❚';
-    previewPlayer.stop();
-    requestAnimationFrame(tick);
+    if (this.done && now >= this.nextAt) {
+      S.playhead = this.schedule[this.schedule.length - 1].e;
+      this.finish();
+      draw();
+    }
   },
 
   position() {
     const now = ctx.currentTime;
     if (!this.schedule.length) return S.playhead;
-    if (now < this.schedule[0].t) return this.schedule[0].s;
     for (const it of this.schedule) {
       if (now < it.t + (it.e - it.s)) return it.s + Math.max(0, now - it.t);
     }
@@ -209,38 +235,34 @@ const player = {
   },
 
   stopSources() {
-    for (const s of this.sources) { try { s.stop(); } catch {} try { s.disconnect(); } catch {} }
-    this.sources = [];
+    for (const { src, g } of this.schedule) { try { src.stop(); } catch {} src.disconnect(); g.disconnect(); }
     this.schedule = [];
+  },
+
+  finish() {
+    this.stopSources();
+    clearInterval(this.timer); this.timer = 0;
+    cancelAnimationFrame(this.raf); this.raf = 0;
+    this.playing = false;
+    $('btnPlay').textContent = '▶';
   },
 
   pause() {
     if (!this.playing) return;
     S.playhead = this.position();
-    this.stopSources();
-    this.playing = false;
-    $('btnPlay').textContent = '▶';
+    this.finish();
     draw();
   },
 
-  restart() { if (this.playing) { const p = this.position(); this.start(p); } },
+  restart() { if (this.playing) this.start(this.position()); },
   toggle() { this.playing ? this.pause() : this.start(S.playhead); },
 };
 
+document.addEventListener('visibilitychange', () => player.pump());
+
 function tick() {
+  player.raf = 0;
   if (!player.playing) return;
-  if (ctx.currentTime >= player.endAt) {
-    if ($('optLoop').checked && player.loopRange && S.sel) {
-      player.start(player.loopRange[0]);
-      return;
-    }
-    S.playhead = player.schedule.length ? player.schedule[player.schedule.length - 1].e : S.playhead;
-    player.stopSources();
-    player.playing = false;
-    $('btnPlay').textContent = '▶';
-    draw();
-    return;
-  }
   S.playhead = player.position();
   if ($('optFollow').checked && !dragState) {
     const w = S.view.end - S.view.start;
@@ -248,13 +270,13 @@ function tick() {
       setView(S.playhead - w * 0.05, S.playhead - w * 0.05 + w);
     }
   }
-  draw();
-  requestAnimationFrame(tick);
+  renderFrame();
+  player.raf = requestAnimationFrame(tick);
 }
 
 // preview of rendered result
 const previewPlayer = {
-  buffer: null, src: null, playing: false, startedAt: 0, offset: 0, seeking: false,
+  buffer: null, src: null, playing: false, startedAt: 0, offset: 0, seeking: false, raf: 0,
   set(buf) {
     this.stop(); this.buffer = buf; this.offset = 0;
     $('btnPrevPlay').disabled = false; $('prevSeek').disabled = false;
@@ -281,9 +303,10 @@ const previewPlayer = {
       if (!this.playing) return;
       if (this.pos() >= this.buffer.duration) { this.offset = this.buffer.duration; this.stop(); this.updateUI(); return; }
       this.updateUI();
-      requestAnimationFrame(loop);
+      this.raf = requestAnimationFrame(loop);
     };
-    requestAnimationFrame(loop);
+    cancelAnimationFrame(this.raf);
+    this.raf = requestAnimationFrame(loop);
   },
   pos() { return this.playing ? ctx.currentTime - this.startedAt : this.offset; },
   stop() {
@@ -315,8 +338,13 @@ function invalidatePreview() {
 }
 
 // ================= loading =================
+// hand the bytes to the decoder without another copy when possible
+const wholeBuffer = (u8) => (u8.byteOffset === 0 && u8.byteLength === u8.buffer.byteLength ? u8.buffer : u8.slice().buffer);
+let loadId = 0;
 async function loadPath(p) {
   if (!p) return;
+  const id = ++loadId;   // opening another file while this one loads wins
+  const oldInfo = $('fileInfo').innerHTML;
   player.pause(); previewPlayer.clear();
   const name = p.split(/[\\/]/).pop();
   delete $('fileInfo').dataset.i18n;
@@ -326,19 +354,23 @@ async function loadPath(p) {
     const probeP = window.api.probe(p);
     let audio;
     try {
-      const bytes = await window.api.readFile(p);
-      audio = await ctx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      audio = await ctx.decodeAudioData(wholeBuffer(await window.api.readFile(p)));
     } catch (e) {
+      if (id !== loadId) return;
+      await ffmpegReady;
       if (!S.ffmpeg.found) throw new Error(t('m.noDecoder'));
       $('fileInfo').innerHTML = t('m.converting', { name: `<b>${escapeHtml(name)}</b>` });
-      const wav = await window.api.decode(p);
-      audio = await ctx.decodeAudioData(wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength));
+      audio = await ctx.decodeAudioData(wholeBuffer(await window.api.decode(p)));
     }
+    if (id !== loadId) return;
+    const analysis = await analyze(audio, () => id === loadId);
     const probe = await probeP;
+    if (id !== loadId) return;
+    player.pause(); previewPlayer.clear();
     S.path = p; S.name = name; S.buffer = audio; S.duration = audio.duration;
     S.srcRate = (probe && probe.sampleRate) || audio.sampleRate;
     S.removed = []; S.undo = []; S.redo = []; S.sel = null; S.playhead = 0;
-    buildPeaks();
+    Object.assign(S, analysis);
     S.view = { start: 0, end: S.duration };
     const info = [];
     if (probe) {
@@ -351,45 +383,75 @@ async function loadPath(p) {
     document.title = `AudioCut – ${name}`;
     updateStatus(); updateButtons(); updateSelInputs(); draw();
   } catch (e) {
+    if (id !== loadId) return;
     console.error(e);
-    $('fileInfo').textContent = t('m.loadFailed');
-    if (!S.buffer) $('dropZone').classList.remove('hidden');
+    if (S.buffer) $('fileInfo').innerHTML = oldInfo;   // the previous file stays open
+    else { $('fileInfo').textContent = t('m.loadFailed'); $('dropZone').classList.remove('hidden'); }
     toast(t('m.loadError', { err: e.message || e }), true, 6000);
   }
 }
 function escapeHtml(s) { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
-function buildPeaks() {
-  const b = S.buffer;
-  const n = b.length;
-  const chs = [];
+// One pass over the samples: waveform peaks and loudness per 10 ms. Works in short slices
+// so the window stays responsive, and does not keep a second copy of the audio.
+async function analyze(b, isCurrent) {
+  const n = b.length, chs = [];
   for (let c = 0; c < b.numberOfChannels; c++) chs.push(b.getChannelData(c));
-  const mono = new Float32Array(n);
-  if (chs.length === 1) mono.set(chs[0]);
-  else {
-    const k = 1 / chs.length;
-    for (const ch of chs) for (let i = 0; i < n; i++) mono[i] += ch[i] * k;
+  const L0 = new Float32Array(Math.ceil(n / PEAK_BLOCK) * 2);
+  const energyWin = Math.max(1, Math.round(b.sampleRate * 0.01));
+  const energy = new Float32Array(Math.ceil(n / energyWin));
+  const CHUNK = PEAK_BLOCK * 1024;
+  const mix = new Float32Array(CHUNK);
+  const k = 1 / chs.length;
+  let sum = 0, cnt = 0, w = 0, last = performance.now();
+  for (let off = 0; off < n; off += CHUNK) {
+    const len = Math.min(CHUNK, n - off);
+    if (chs.length === 1) mix.set(chs[0].subarray(off, off + len));
+    else if (chs.length === 2) { const l = chs[0], r = chs[1]; for (let i = 0; i < len; i++) mix[i] = (l[off + i] + r[off + i]) * 0.5; }
+    else { mix.fill(0); for (const ch of chs) for (let i = 0; i < len; i++) mix[i] += ch[off + i] * k; }
+    for (let i = 0, p = (off / PEAK_BLOCK) * 2; i < len; p += 2) {
+      let mn = 1, mx = -1;
+      for (const end = Math.min(len, i + PEAK_BLOCK); i < end; i++) { const v = mix[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      L0[p] = mn; L0[p + 1] = mx;
+    }
+    for (let i = 0; i < len;) {
+      const end = Math.min(len, i + energyWin - cnt);
+      cnt += end - i;
+      for (; i < end; i++) sum += mix[i] * mix[i];
+      if (cnt === energyWin) { energy[w++] = sum / cnt; sum = 0; cnt = 0; }
+    }
+    if (performance.now() - last > 10) {
+      await scheduler.yield();   // unlike a timer, not slowed down in a minimized window
+      if (!isCurrent()) return null;
+      last = performance.now();
+    }
   }
-  S.mono = mono;
-  const blocks = Math.ceil(n / PEAK_BLOCK);
-  const peaks = new Float32Array(blocks * 2);
-  for (let bI = 0; bI < blocks; bI++) {
-    let mn = 1, mx = -1;
-    const end = Math.min(n, (bI + 1) * PEAK_BLOCK);
-    for (let i = bI * PEAK_BLOCK; i < end; i++) { const v = mono[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
-    peaks[bI * 2] = mn; peaks[bI * 2 + 1] = mx;
-  }
-  S.peaks = peaks;
+  if (cnt) energy[w] = sum / cnt;
+  const coarser = (src) => {
+    const m = src.length / 2, out = new Float32Array(Math.ceil(m / 16) * 2);
+    for (let o = 0; o < out.length / 2; o++) {
+      let mn = 1, mx = -1;
+      for (let i = o * 16, end = Math.min(m, i + 16); i < end; i++) { if (src[i * 2] < mn) mn = src[i * 2]; if (src[i * 2 + 1] > mx) mx = src[i * 2 + 1]; }
+      out[o * 2] = mn; out[o * 2 + 1] = mx;
+    }
+    return out;
+  };
+  const L1 = coarser(L0), L2 = coarser(L1);
   // display gain so quiet files are still readable (max 6x)
   let peak = 0;
-  for (let i = 0; i < peaks.length; i++) { const a = Math.abs(peaks[i]); if (a > peak) peak = a; }
-  S.displayGain = peak > 0 ? Math.min(6, 0.95 / peak) : 1;
+  for (let i = 0; i < L2.length; i++) peak = Math.max(peak, Math.abs(L2[i]));
+  return { chs, peaks: [L0, L1, L2], energy, energyWin, displayGain: peak > 0 ? Math.min(6, 0.95 / peak) : 1 };
 }
 
 // ================= view / drawing =================
 const waveC = $('wave'), rulerC = $('ruler'), ovC = $('overview');
-const wctx = waveC.getContext('2d'), rctx = rulerC.getContext('2d'), octx = ovC.getContext('2d');
+const OPAQUE = { alpha: false };
+const wctx = waveC.getContext('2d', OPAQUE), rctx = rulerC.getContext('2d', OPAQUE), octx = ovC.getContext('2d', OPAQUE);
 let ovCache = null;
+// what each canvas shows now; a canvas is painted again only when this changes
+const shown = { wave: '', ruler: '', over: '' };
+const ids = new WeakMap(); let idCount = 0;
+const idOf = (o) => { if (!o) return 0; if (!ids.has(o)) ids.set(o, ++idCount); return ids.get(o); };
 
 function fitCanvas(c) {
   const r = c.getBoundingClientRect();
@@ -401,9 +463,12 @@ function fitCanvas(c) {
 function resize() {
   fitCanvas(waveC); fitCanvas(rulerC);
   if (fitCanvas(ovC)) ovCache = null;
-  draw();
+  shown.wave = shown.ruler = shown.over = '';
+  renderFrame();
 }
 window.addEventListener('resize', resize);
+// the timeline also changes size when the buttons below it wrap to another line
+new ResizeObserver(resize).observe(waveC);
 
 function setView(a, b) {
   if (!S.duration) return;
@@ -426,8 +491,9 @@ let drawQueued = false;
 function draw() {
   if (drawQueued) return;
   drawQueued = true;
-  requestAnimationFrame(() => { drawQueued = false; drawWave(); drawRuler(); drawOverview(); updateTimeDisplay(); });
+  requestAnimationFrame(() => { drawQueued = false; renderFrame(); });
 }
+function renderFrame() { drawWave(); drawRuler(); drawOverview(); updateTimeDisplay(); }
 
 function niceStep(secPerPx) {
   const target = secPerPx * 90;
@@ -435,30 +501,62 @@ function niceStep(secPerPx) {
   return steps.find((s) => s >= target) || 3600;
 }
 
+// min / max of the mono mix between two times, left in colMin and colMax
+let colMin = 0, colMax = 0;
 function columnMinMax(t0, t1, sr, n) {
   let i0 = Math.max(0, Math.floor(t0 * sr)), i1 = Math.min(n, Math.ceil(t1 * sr));
   if (i1 <= i0) i1 = Math.min(n, i0 + 1);
   let mn = 1, mx = -1;
   if (i1 - i0 > PEAK_BLOCK * 2) {
-    const b0 = Math.floor(i0 / PEAK_BLOCK), b1 = Math.ceil(i1 / PEAK_BLOCK);
-    const pk = S.peaks;
-    for (let b = b0; b < b1; b++) { const a = pk[b * 2], c = pk[b * 2 + 1]; if (a < mn) mn = a; if (c > mx) mx = c; }
+    const [L0, L1, L2] = S.peaks;
+    const b1 = Math.ceil(i1 / PEAK_BLOCK);
+    for (let b = Math.floor(i0 / PEAK_BLOCK); b < b1;) {
+      // take the biggest ready-made block that fits
+      let pk = L0, j = b, stepB = 1;
+      if ((b & 255) === 0 && b + 256 <= b1) { pk = L2; j = b >> 8; stepB = 256; }
+      else if ((b & 15) === 0 && b + 16 <= b1) { pk = L1; j = b >> 4; stepB = 16; }
+      if (pk[j * 2] < mn) mn = pk[j * 2];
+      if (pk[j * 2 + 1] > mx) mx = pk[j * 2 + 1];
+      b += stepB;
+    }
   } else {
-    const m = S.mono;
-    for (let i = i0; i < i1; i++) { const v = m[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    for (let i = i0; i < i1; i++) { const v = monoAt(i); if (v < mn) mn = v; if (v > mx) mx = v; }
   }
   if (mn > mx) { mn = 0; mx = 0; }
-  return [mn, mx];
+  colMin = mn; colMax = mx;
+}
+function monoAt(i) {
+  const c = S.chs;
+  if (c.length === 2) return (c[0][i] + c[1][i]) * 0.5;
+  if (c.length === 1) return c[0][i];
+  let v = 0;
+  for (const ch of c) v += ch[i];
+  return v / c.length;
 }
 
-function drawWave() {
-  const W = waveC.width, H = waveC.height, dpr = window.devicePixelRatio || 1;
-  const g = wctx;
+// The waveform with its cuts is painted once per view into a layer and then only copied.
+// layers[1] is the same picture in selection colors; the selected range is copied from it.
+const layers = [{ key: '', c: null }, { key: '', c: null }];
+function waveLayer(selected) {
+  const l = layers[selected ? 1 : 0];
+  const W = waveC.width, H = waveC.height;
+  const key = [W, H, S.view.start, S.view.end, idOf(S.removed), idOf(S.buffer), PREFS.wave].join();
+  if (l.key !== key) {
+    l.c ??= document.createElement('canvas');
+    if (l.c.width !== W || l.c.height !== H) { l.c.width = W; l.c.height = H; }
+    paintWave(l.c.getContext('2d', OPAQUE), W, H, selected);
+    l.key = key;
+  }
+  return l.c;
+}
+
+function paintWave(g, W, H, selected) {
+  const dpr = window.devicePixelRatio || 1;
   g.fillStyle = '#101217'; g.fillRect(0, 0, W, H);
-  if (!S.buffer) return;
   const { start, end } = S.view;
   const spp = (end - start) / W;
   const mid = H / 2;
+  const removed = S.removed.filter(([a, b]) => b >= start && a <= end);
 
   // grid
   const step = niceStep(spp);
@@ -468,33 +566,22 @@ function drawWave() {
   g.moveTo(0, mid + 0.5); g.lineTo(W, mid + 0.5);
   g.stroke();
 
-  // removed region backgrounds
-  for (const [a, b] of S.removed) {
-    if (b < start || a > end) continue;
-    const x0 = Math.max(0, tToX(a, W)), x1 = Math.min(W, tToX(b, W));
-    g.fillStyle = 'rgba(255,93,108,0.10)';
-    g.fillRect(x0, 0, x1 - x0, H);
-    // hatching
-    g.save(); g.beginPath(); g.rect(x0, 0, x1 - x0, H); g.clip();
+  // removed regions: tint and hatching
+  if (removed.length) {
+    g.save(); g.beginPath();
+    for (const [a, b] of removed) { const x0 = Math.max(0, tToX(a, W)); g.rect(x0, 0, Math.min(W, tToX(b, W)) - x0, H); }
+    g.clip();
+    g.fillStyle = 'rgba(255,93,108,0.10)'; g.fillRect(0, 0, W, H);
     g.strokeStyle = 'rgba(255,93,108,0.16)'; g.lineWidth = 1 * dpr;
     g.beginPath();
-    const sp = 12 * dpr;
-    for (let x = x0 - H; x < x1; x += sp) { g.moveTo(x, H); g.lineTo(x + H, 0); }
+    for (let x = -H; x < W; x += 12 * dpr) { g.moveTo(x, H); g.lineTo(x + H, 0); }
     g.stroke(); g.restore();
   }
-
-  // selection background
-  if (S.sel) {
-    const x0 = tToX(S.sel.a, W), x1 = tToX(S.sel.b, W);
-    g.fillStyle = 'rgba(245,197,66,0.13)';
-    g.fillRect(x0, 0, x1 - x0, H);
-  }
+  if (selected) { g.fillStyle = 'rgba(245,197,66,0.13)'; g.fillRect(0, 0, W, H); }
 
   // waveform
-  const sr = S.buffer.sampleRate, n = S.mono.length;
+  const sr = S.buffer.sampleRate, n = S.buffer.length;
   const amp = (H / 2) * 0.92 * (S.displayGain || 1);
-  const removed = S.removed;
-  let ri = 0;
   if (spp * sr < 2) {
     // very zoomed in: draw sample line
     g.lineWidth = 1.5 * dpr;
@@ -502,7 +589,7 @@ function drawWave() {
     g.strokeStyle = waveColors().base;
     g.beginPath();
     for (let i = i0; i <= i1; i++) {
-      const x = tToX(i / sr, W), y = mid - S.mono[i] * amp;
+      const x = tToX(i / sr, W), y = mid - monoAt(i) * amp;
       i === i0 ? g.moveTo(x, y) : g.lineTo(x, y);
     }
     g.stroke();
@@ -511,39 +598,55 @@ function drawWave() {
       if (b < start || a > end) continue;
       g.save(); g.beginPath(); g.rect(tToX(a, W), 0, tToX(b, W) - tToX(a, W), H); g.clip();
       g.strokeStyle = '#ff5d6c'; g.beginPath();
-      for (let i = i0; i <= i1; i++) { const x = tToX(i / sr, W), y = mid - S.mono[i] * amp; i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      for (let i = i0; i <= i1; i++) { const x = tToX(i / sr, W), y = mid - monoAt(i) * amp; i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
       g.stroke(); g.restore();
     }
     if (spp * sr < 0.12) {
       g.fillStyle = waveColors().base;
-      for (let i = i0; i <= i1; i++) g.fillRect(tToX(i / sr, W) - 2, mid - S.mono[i] * amp - 2, 4, 4);
+      for (let i = i0; i <= i1; i++) g.fillRect(tToX(i / sr, W) - 2, mid - monoAt(i) * amp - 2, 4, 4);
     }
   } else {
     const wc = waveColors();
-    const selA = S.sel ? S.sel.a : -1, selB = S.sel ? S.sel.b : -1;
+    const cKept = selected ? wc.sel : wc.base, cRem = selected ? '#d8737c' : '#8a3a44';
+    let ri = 0, color = '';
     for (let x = 0; x < W; x++) {
-      const t0 = start + x * spp, t1 = t0 + spp;
-      const tc = t0 + spp / 2;
+      const t0 = start + x * spp, tc = t0 + spp / 2;
       while (ri < removed.length && removed[ri][1] <= tc) ri++;
-      const isRem = ri < removed.length && removed[ri][0] <= tc;
-      const inSel = tc >= selA && tc <= selB;
-      const [mn, mx] = columnMinMax(t0, t1, sr, n);
-      let y0 = mid - mx * amp, y1 = mid - mn * amp;
+      const c = ri < removed.length && removed[ri][0] <= tc ? cRem : cKept;
+      if (c !== color) g.fillStyle = color = c;
+      columnMinMax(t0, t0 + spp, sr, n);
+      let y0 = mid - colMax * amp, y1 = mid - colMin * amp;
       if (y1 - y0 < 1) { y0 = mid - 0.5; y1 = mid + 0.5; }
-      g.fillStyle = isRem ? (inSel ? '#d8737c' : '#8a3a44') : (inSel ? wc.sel : wc.base);
       g.fillRect(x, y0, 1, y1 - y0);
     }
   }
 
   // cut boundary lines
-  g.lineWidth = 1 * dpr;
-  for (const [a, b] of removed) {
-    for (const t of [a, b]) {
+  g.lineWidth = 1 * dpr; g.strokeStyle = 'rgba(255,93,108,0.8)';
+  g.beginPath();
+  for (const iv of removed) {
+    for (const t of iv) {
       if (t <= 0 || t >= S.duration || t < start || t > end) continue;
       const x = Math.round(tToX(t, W)) + 0.5;
-      g.strokeStyle = 'rgba(255,93,108,0.8)';
-      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+      g.moveTo(x, 0); g.lineTo(x, H);
     }
+  }
+  g.stroke();
+}
+
+function drawWave() {
+  const W = waveC.width, H = waveC.height, dpr = window.devicePixelRatio || 1;
+  const g = wctx;
+  const { start, end } = S.view;
+  const hov = hoverX != null && !dragState ? hoverX : '';
+  const key = [W, H, start, end, idOf(S.removed), idOf(S.buffer), PREFS.wave, S.sel ? S.sel.a + ':' + S.sel.b : '', Math.round(tToX(S.playhead, W)), hov].join();
+  if (key === shown.wave) return;
+  shown.wave = key;
+  if (!S.buffer) { g.fillStyle = '#101217'; g.fillRect(0, 0, W, H); return; }
+  g.drawImage(waveLayer(false), 0, 0);
+  if (S.sel) {
+    const x0 = clamp(Math.round(tToX(S.sel.a, W)), 0, W), x1 = clamp(Math.round(tToX(S.sel.b, W)), 0, W);
+    if (x1 > x0) g.drawImage(waveLayer(true), x0, 0, x1 - x0, H, x0, 0, x1 - x0, H);
   }
 
   // selection edges
@@ -581,6 +684,9 @@ function drawWave() {
 function drawRuler() {
   const W = rulerC.width, H = rulerC.height, dpr = window.devicePixelRatio || 1;
   const g = rctx;
+  const key = [W, H, S.view.start, S.view.end, idOf(S.removed), idOf(S.buffer), S.sel ? S.sel.a + ':' + S.sel.b : ''].join();
+  if (key === shown.ruler) return;
+  shown.ruler = key;
   g.fillStyle = '#171a20'; g.fillRect(0, 0, W, H);
   if (!S.buffer) return;
   const { start, end } = S.view;
@@ -616,23 +722,28 @@ function drawRuler() {
 function drawOverview() {
   const W = ovC.width, H = ovC.height;
   const g = octx;
+  const px = Math.round((S.playhead / S.duration) * W);
+  const base = [W, H, idOf(S.removed), idOf(S.buffer), PREFS.wave].join();
+  const key = [base, S.view.start, S.view.end, S.sel ? S.sel.a + ':' + S.sel.b : '', px].join();
+  if (key === shown.over) return;
+  shown.over = key;
   if (!S.buffer) { g.fillStyle = '#101217'; g.fillRect(0, 0, W, H); return; }
-  if (!ovCache || ovCache.width !== W || ovCache.key !== S.removed.length + ':' + sumLen(S.removed)) {
+  if (!ovCache || ovCache.key !== base) {
     const off = document.createElement('canvas'); off.width = W; off.height = H;
     const o = off.getContext('2d');
     o.fillStyle = '#101217'; o.fillRect(0, 0, W, H);
-    const spp = S.duration / W, sr = S.buffer.sampleRate, n = S.mono.length, mid = H / 2;
+    const spp = S.duration / W, sr = S.buffer.sampleRate, n = S.buffer.length, mid = H / 2;
     let ri = 0;
     for (let x = 0; x < W; x++) {
       const t0 = x * spp, tc = t0 + spp / 2;
       while (ri < S.removed.length && S.removed[ri][1] <= tc) ri++;
       const isRem = ri < S.removed.length && S.removed[ri][0] <= tc;
-      const [mn, mx] = columnMinMax(t0, t0 + spp, sr, n);
+      columnMinMax(t0, t0 + spp, sr, n);
       o.fillStyle = isRem ? '#6b2f37' : waveColors().dim;
-      const dg = (S.displayGain || 1) * 0.9, y0 = mid - mx * mid * dg, y1 = mid - mn * mid * dg;
+      const dg = (S.displayGain || 1) * 0.9, y0 = mid - colMax * mid * dg, y1 = mid - colMin * mid * dg;
       o.fillRect(x, y0, 1, Math.max(1, y1 - y0));
     }
-    ovCache = off; ovCache.key = S.removed.length + ':' + sumLen(S.removed);
+    ovCache = off; ovCache.key = base;
   }
   g.drawImage(ovCache, 0, 0);
   const x0 = (S.view.start / S.duration) * W, x1 = (S.view.end / S.duration) * W;
@@ -644,12 +755,14 @@ function drawOverview() {
     g.fillStyle = 'rgba(245,197,66,0.3)';
     g.fillRect((S.sel.a / S.duration) * W, 0, ((S.sel.b - S.sel.a) / S.duration) * W, H);
   }
-  const px = (S.playhead / S.duration) * W;
   g.fillStyle = '#fff'; g.fillRect(px - 1, 0, 2, H);
 }
 
+const timeNow = $('timeDisplay').firstChild, timeAll = $('timeDisplay').querySelector('span').firstChild;
+function setText(node, s) { if (node.data !== s) node.data = s; }
 function updateTimeDisplay() {
-  $('timeDisplay').innerHTML = `${fmt(S.playhead)} <span>/ ${fmt(S.duration)}</span>`;
+  setText(timeNow, fmt(S.playhead) + ' ');
+  setText(timeAll, '/ ' + fmt(S.duration));
 }
 
 // ================= mouse on waveform =================
@@ -694,13 +807,14 @@ window.addEventListener('mousemove', (e) => {
   const dpr = window.devicePixelRatio || 1;
   const W = waveC.width;
   const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  const oldHover = hoverX;
   hoverX = inside && S.buffer ? e.clientX - r.left : null;
   if (S.buffer && inside && !dragState && S.sel) {
     const x = (e.clientX - r.left) * dpr;
     const near = Math.abs(x - tToX(S.sel.a, W)) < 6 * dpr || Math.abs(x - tToX(S.sel.b, W)) < 6 * dpr;
     waveC.style.cursor = near ? 'ew-resize' : 'text';
   }
-  if (!dragState) { if (S.buffer) draw(); return; }
+  if (!dragState) { if (hoverX !== oldHover) draw(); return; }
   const x = clamp((e.clientX - r.left) * dpr, 0, W);
   // auto-scroll when dragging outside
   if (e.clientX < r.left || e.clientX > r.right) {
@@ -833,22 +947,16 @@ function opClear() { if (S.buffer && S.removed.length) commit([], t('m.cleared')
 
 // ================= silence detection =================
 function detectSilence(thrDb, minLen, pad) {
-  const sr = S.buffer.sampleRate;
-  const win = Math.max(1, Math.round(sr * 0.01)); // 10ms windows
-  const thr = Math.pow(10, thrDb / 20);
-  const m = S.mono;
+  const sec = S.energyWin / S.buffer.sampleRate;       // length of one window
+  const thr = Math.pow(10, thrDb / 10);                // energy is a mean square
   const lo = S.sel ? S.sel.a : 0, hi = S.sel ? S.sel.b : S.duration;
-  const i0 = Math.floor(lo * sr), i1 = Math.min(m.length, Math.floor(hi * sr));
+  const w0 = Math.ceil(lo / sec - 1e-6), w1 = hi >= S.duration ? S.energy.length : Math.floor(hi / sec + 1e-6);
   const out = [];
-  let runStart = -1;
-  for (let i = i0; i < i1; i += win) {
-    let sum = 0; const e = Math.min(i1, i + win);
-    for (let j = i; j < e; j++) sum += m[j] * m[j];
-    const rms = Math.sqrt(sum / (e - i));
-    if (rms < thr) { if (runStart < 0) runStart = i; }
-    else if (runStart >= 0) { out.push([runStart / sr, i / sr]); runStart = -1; }
+  let run = -1;
+  for (let w = w0; w <= w1; w++) {
+    if (w < w1 && S.energy[w] < thr) { if (run < 0) run = w; }
+    else if (run >= 0) { out.push([run === w0 ? lo : run * sec, w === w1 ? hi : w * sec]); run = -1; }
   }
-  if (runStart >= 0) out.push([runStart / sr, i1 / sr]);
   return out
     .filter(([a, b]) => b - a >= minLen)
     .map(([a, b]) => [a <= lo + 0.001 ? a : a + pad, b >= hi - 0.001 ? b : b - pad])
@@ -907,7 +1015,11 @@ function getFx() {
     limiter: $('fxLimiter').checked, reverse: $('fxReverse').checked,
   };
 }
-function saveSettings() {
+let saveTimer = 0;
+function saveSettings() { clearTimeout(saveTimer); saveTimer = setTimeout(writeSettings, 250); }
+window.addEventListener('pagehide', () => { if (saveTimer) writeSettings(); });
+function writeSettings() {
+  clearTimeout(saveTimer); saveTimer = 0;
   const o = {};
   for (const id of Object.keys(FX_DEFAULTS)) o[id] = typeof FX_DEFAULTS[id] === 'boolean' ? $(id).checked : $(id).value;
   for (const id of ['exFormat', 'exBitrate', 'exRate']) o[id] = $(id).value;
@@ -1013,6 +1125,7 @@ $('btnCancel').onclick = () => window.api.cancelRender();
 
 async function renderPreview() {
   if (!S.buffer) return;
+  await ffmpegReady;
   if (!S.ffmpeg.found) { toast(t('m.previewNeedsFfmpeg'), true); return; }
   const segs = exportSegments(); if (!segs) return;
   player.pause();
@@ -1021,13 +1134,14 @@ async function renderPreview() {
   hideProgress();
   if (res.cancelled) return;
   if (!res.ok) { toast(t('m.ffmpegError', { err: res.error }), true, 9000); return; }
-  const buf = await ctx.decodeAudioData(res.data.buffer.slice(res.data.byteOffset, res.data.byteOffset + res.data.byteLength));
+  const buf = await ctx.decodeAudioData(wholeBuffer(res.data));
   previewPlayer.set(buf);
   previewPlayer.play();
 }
 
 async function doExport() {
   if (!S.buffer) return;
+  await ffmpegReady;
   if (!S.ffmpeg.found) { toast(t('m.exportNeedsFfmpeg'), true, 8000); return; }
   const segs = exportSegments(); if (!segs) return;
   const ext = $('exFormat').value;
@@ -1043,6 +1157,7 @@ async function doExport() {
   const res = await window.api.renderExport(job);
   hideProgress();
   if (res.cancelled) { toast(t('m.exportCancelled')); return; }
+  if (res.sameAsSource) { toast(t('m.noOverwrite'), true); return; }
   if (!res.ok) { toast(t('m.exportError', { err: res.error }), true, 10000); return; }
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
   const el = $('toast');
@@ -1214,14 +1329,14 @@ window.addEventListener('keydown', (e) => {
 document.addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON' || e.target.type === 'checkbox') e.target.blur(); });
 
 // ================= init =================
+const ffmpegReady = window.api.ffmpegInfo().then((info) => { S.ffmpeg = info; S.ffmpegChecked = true; });
 (async function init() {
   setLanguage(LANG);
   loadSettings();
   S.fxSnap = getFxState();
   updateButtons();
   resize();
-  S.ffmpeg = await window.api.ffmpegInfo();
-  S.ffmpegChecked = true;
+  await ffmpegReady;
   updateFfmpegStatus();
   $('stFfmpeg').title = S.ffmpeg.path || '';
   if (!S.ffmpeg.rubberband) {
@@ -1272,7 +1387,7 @@ function setPref(key, value) {
   PREFS[key] = value;
   localStorage.setItem('audiocut-prefs', JSON.stringify(PREFS));
   refreshPrefsUI();
-  if (key === 'wave') { ovCache = null; draw(); }
+  if (key === 'wave') draw();
 }
 // changes are visible at once; Cancel brings back the state from when the window was opened
 let settingsBackup = null;
