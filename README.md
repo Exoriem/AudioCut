@@ -12,6 +12,9 @@ Szybkie narzędzie do wycinania fragmentów audio na Windows (Electron + ffmpeg)
 - `main.js` – proces główny Electrona: okno, dialogi, uruchamianie ffmpeg, eksport
 - `graph.js` – budowanie grafu filtrów ffmpeg (cięcia + efekty)
 - `renderer.js`, `index.html`, `style.css` – interfejs, oś czasu, odtwarzanie (Web Audio)
+- `tracks.js` – ścieżki i klipy oraz miks ścieżek do eksportu
+- `project.js` – zapis i wczytywanie projektów
+- `recorder.js`, `rec-worklet.js`, `wav.js` – nagrywanie z mikrofonu i zapis WAV
 - `i18n.js` – tłumaczenia interfejsu (PL / EN)
 - `test/serve.js` + `test/mock.js` – podgląd interfejsu w przeglądarce bez Electrona
   (`node test/serve.js` → http://localhost:5178, wymaga pliku `test/test.mp3`)
@@ -30,7 +33,24 @@ i obok aplikacji — można po prostu wrzucić `ffmpeg.exe` do `dist\AudioCut-wi
 - **Renderuj podgląd** — odsłuch wyniku z efektami przed zapisem
 - Eksport: MP3 / WAV / FLAC / M4A / OGG / Opus, opcjonalnie każdy fragment jako osobny plik
 
-- **⚙ Ustawienia** (Ctrl+,): język (polski / English), kolor fali, krok kursora, pamiętanie efektów,
+## Ścieżki i nagrywanie
+- **＋ Dodaj** (Ctrl+I) albo upuszczenie kolejnych plików dokłada je jako nowe ścieżki; **＋ Ścieżka** dodaje pustą
+- Każda ścieżka ma nazwę, głośność, balans, wyciszenie (M), solo (S) i wybór do nagrywania (●)
+- Klip przesuwa się za pasek z nazwą, także na inną ścieżkę; końce paska przycinają, Ctrl kopiuje, Alt wyłącza przyciąganie
+- **S** dzieli klip, Ctrl+C / X / V kopiuje, wycina i wkleja w miejscu kursora, Ctrl+D powiela
+- **Tnij:** wybiera, czy usuwanie, przywracanie i cisza dotyczą jednej ścieżki (zostaje przerwa), czy wszystkich (czas znika z całości)
+- **Nagraj** (N) nagrywa z mikrofonu od miejsca kursora i jednocześnie odtwarza pozostałe ścieżki.
+  Trafia na ścieżkę z ●, na wybraną, jeśli jest dalej pusta, albo na nową
+- Nagrania zapisują się na bieżąco jako WAV w `Muzyka\AudioCut` (folder można zmienić)
+- Efekty działają na cały miks
+
+## Projekty
+- **Zapisz projekt** (Ctrl+S, z Shift jako nowy plik) i **Otwórz projekt** (Ctrl+Shift+O); plik `.audiocut` można też upuścić na okno
+- Projekt pamięta ścieżki, klipy, cięcia i efekty. Dźwięk zostaje w oryginalnych plikach, więc trzeba je zachować;
+  gdy zmienią miejsce, program szuka ich obok projektu, a potem pyta, gdzie są
+- Domyślnie otwiera się systemowy folder Muzyka (do zmiany w ustawieniach)
+
+- **⚙ Ustawienia** (Ctrl+,): język (polski / English), mikrofon, kolor fali, krok kursora, pamiętanie efektów,
   domyślny folder i dopisek nazwy przy eksporcie, link do profilu twórcy
 
 Pełna lista skrótów: przycisk **⌨ Skróty** w aplikacji.

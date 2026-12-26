@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
 const graph = require('./graph');
+const WavWriter = require('./wav');
 
 let win;
 let ffmpegPath = null;
@@ -16,12 +17,16 @@ let lang = 'pl';
 
 // texts shown by native dialogs (renderer tells us the language)
 const MAIN_TEXT = {
-  pl: { openTitle: 'Otwórz plik audio', saveTitle: 'Zapisz plik', folderTitle: 'Wybierz folder zapisu', audioVideo: 'Audio / wideo', allFiles: 'Wszystkie pliki',
+  pl: { openTitle: 'Otwórz pliki audio', saveTitle: 'Zapisz plik', folderTitle: 'Wybierz folder zapisu', audioVideo: 'Audio / wideo', allFiles: 'Wszystkie pliki',
         noFfmpeg: 'Nie znaleziono ffmpeg.', overwrite: 'Zastąp', cancel: 'Anuluj',
-        overwriteMsg: 'Pliki o tych nazwach już istnieją ({n}). Zastąpić je?', noFfmpegDecode: 'Brak ffmpeg – nie można zdekodować tego formatu.' },
-  en: { openTitle: 'Open audio file', saveTitle: 'Save file', folderTitle: 'Choose save folder', audioVideo: 'Audio / video', allFiles: 'All files',
+        overwriteMsg: 'Pliki o tych nazwach już istnieją ({n}). Zastąpić je?', dirtyMsg: 'Zapisać zmiany w projekcie?', dirtyDetail: 'Bez zapisu układ ścieżek i cięcia przepadną. Nagrania z mikrofonu i tak zostają w folderze nagrań.', dirtySave: 'Zapisz', dirtyGo: 'Nie zapisuj',
+        project: 'Projekt AudioCut', projOpen: 'Otwórz projekt', projSave: 'Zapisz projekt', missMsg: 'Nie znaleziono pliku „{f}”', missDetail: 'Projekt go używa, ale nie ma go już tutaj:', missFind: 'Wskaż plik…', missSkip: 'Pomiń',
+        noFfmpegDecode: 'Brak ffmpeg – nie można zdekodować tego formatu.' },
+  en: { openTitle: 'Open audio files', saveTitle: 'Save file', folderTitle: 'Choose save folder', audioVideo: 'Audio / video', allFiles: 'All files',
         noFfmpeg: 'ffmpeg not found.', overwrite: 'Replace', cancel: 'Cancel',
-        overwriteMsg: 'Files with these names already exist ({n}). Replace them?', noFfmpegDecode: 'ffmpeg not found – cannot decode this format.' },
+        overwriteMsg: 'Files with these names already exist ({n}). Replace them?', dirtyMsg: 'Save changes to the project?', dirtyDetail: 'Without saving, the track layout and cuts will be lost. Microphone recordings stay in the recordings folder anyway.', dirtySave: 'Save', dirtyGo: 'Don\'t save',
+        project: 'AudioCut project', projOpen: 'Open project', projSave: 'Save project', missMsg: 'File “{f}” not found', missDetail: 'The project uses it, but it is no longer here:', missFind: 'Locate…', missSkip: 'Skip',
+        noFfmpegDecode: 'ffmpeg not found – cannot decode this format.' },
 };
 const T = (k) => (MAIN_TEXT[lang] || MAIN_TEXT.pl)[k] || k;
 let cancelled = false;
@@ -89,12 +94,83 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  // the page may use the microphone and nothing else
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, done, d) => done(permission === 'media' && !(d.mediaTypes || []).includes('video')));
+  win.on('close', (e) => {
+    if (!dirty) return;
+    e.preventDefault();
+    if (asking) return;
+    asking = true;
+    askSave().then((a) => {
+      if (a === 'discard') { dirty = false; win.close(); }
+      if (a === 'save') win.webContents.send('save-and-close');
+    }).finally(() => { asking = false; });
+  });
   win.setMenuBarVisibility(false);
   win.loadFile('index.html');
   // file passed as argument (e.g. "Open with")
   const arg = fileArg(process.argv, process.cwd());
   if (arg) win.webContents.once('did-finish-load', () => win.webContents.send('open-path', arg));
 }
+
+// unsaved work is not thrown away without asking
+let dirty = false, asking = false;
+async function askSave() {
+  const r = await dialog.showMessageBox(win, {
+    type: 'warning', buttons: [T('dirtySave'), T('dirtyGo'), T('cancel')], defaultId: 0, cancelId: 2, noLink: true, message: T('dirtyMsg'), detail: T('dirtyDetail'),
+  });
+  return ['save', 'discard', 'cancel'][r.response];
+}
+ipcMain.handle('app:closeNow', () => { dirty = false; win.close(); });
+ipcMain.handle('app:setDirty', (_e, d) => { dirty = !!d; });
+ipcMain.handle('app:askSave', askSave);
+
+// ---------- project files ----------
+const isProject = (p) => typeof p === 'string' && /\.audiocut$/i.test(p);
+const projectFilter = () => [{ name: T('project'), extensions: ['audiocut'] }];
+// the folder from the settings, or the system Music folder; remembered folders may be gone
+const startFolder = (folder) => (folder && fs.existsSync(folder) ? folder : app.getPath('music'));
+ipcMain.handle('project:openDialog', async (_e, folder) => {
+  const r = await dialog.showOpenDialog(win, { title: T('projOpen'), defaultPath: startFolder(folder), properties: ['openFile'], filters: projectFilter() });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('project:saveDialog', async (_e, { folder, name, current }) => {
+  const r = await dialog.showSaveDialog(win, { title: T('projSave'), defaultPath: current || path.join(startFolder(folder), `${name}.audiocut`), filters: projectFilter() });
+  return r.canceled ? null : isProject(r.filePath) ? r.filePath : r.filePath + '.audiocut';
+});
+// written next to the old file and swapped in, so a failed save never damages it
+ipcMain.handle('project:save', async (_e, file, data) => {
+  if (!isProject(file)) throw new Error('bad file name');
+  data.media = data.media.map((m) => ({ ...m, rel: path.relative(path.dirname(file), m.path) }));
+  const tmp = file + '.tmp';
+  try {
+    await fs.promises.writeFile(tmp, JSON.stringify(data, null, 1), 'utf8');
+    await fs.promises.rename(tmp, file);
+  } catch (e) { await fs.promises.unlink(tmp).catch(() => {}); throw e; }
+});
+// the project and where its audio files are now (null = not found): the same place,
+// the same place relative to the project, or right next to the project
+ipcMain.handle('project:load', async (_e, file) => {
+  if (!isProject(file)) throw new Error('bad file name');
+  let data = null;
+  try { data = JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+  const dir = path.dirname(file);
+  const files = (Array.isArray(data?.media) ? data.media : []).map((m) => {
+    if (typeof m?.path !== 'string') return null;
+    const places = [m.path, typeof m.rel === 'string' && path.resolve(dir, m.rel), path.join(dir, path.basename(m.path))];
+    return places.find((p) => { try { return p && fs.statSync(p).isFile(); } catch { return false; } }) || null;
+  });
+  return { data, files };
+});
+ipcMain.handle('project:locate', async (_e, missing) => {
+  const r = await dialog.showMessageBox(win, {
+    type: 'warning', buttons: [T('missFind'), T('missSkip')], defaultId: 0, cancelId: 1, noLink: true,
+    message: T('missMsg').replace('{f}', () => path.basename(String(missing))), detail: `${T('missDetail')}\n${missing}`,
+  });
+  if (r.response !== 0) return null;
+  const o = await dialog.showOpenDialog(win, { title: path.basename(String(missing)), properties: ['openFile'], defaultPath: app.getPath('music') });
+  return o.canceled ? null : o.filePaths[0];
+});
 
 // first existing file among the command-line arguments (skips the exe / app path and flags)
 function fileArg(argv, cwd) {
@@ -192,13 +268,13 @@ ipcMain.handle('ffmpeg:info', async () => {
 ipcMain.handle('dialog:open', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: T('openTitle'),
-    properties: ['openFile'],
+    properties: ['openFile', 'multiSelections'],
     filters: [
-      { name: T('audioVideo'), extensions: ['mp3', 'wav', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'wma', 'aiff', 'aif', 'amr', 'webm', 'mp4', 'mkv', 'mov', 'avi', 'mka', '3gp'] },
+      { name: T('audioVideo'), extensions: ['audiocut', 'mp3', 'wav', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'wma', 'aiff', 'aif', 'amr', 'webm', 'mp4', 'mkv', 'mov', 'avi', 'mka', '3gp'] },
       { name: T('allFiles'), extensions: ['*'] },
     ],
   });
-  return r.canceled ? null : r.filePaths[0];
+  return r.canceled ? [] : r.filePaths;
 });
 
 ipcMain.handle('dialog:save', async (_e, { defaultPath, ext }) => {
@@ -242,7 +318,54 @@ ipcMain.handle('file:decode', async (_e, p) => {
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 });
 
+// ---------- recording: the microphone goes straight to a WAV file ----------
+let rec = null;
+ipcMain.handle('rec:start', async (_e, { rate, channels, folder, name }) => {
+  if (rec) { await rec.close().catch(() => {}); rec = null; }
+  const dir = folder || path.join(app.getPath('music'), 'AudioCut');
+  await fs.promises.mkdir(dir, { recursive: true });
+  const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+  const base = `${String(name).replace(/[\\/:*?"<>|]/g, '')} ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}.${p2(d.getSeconds())}`;
+  let file = path.join(dir, base + '.wav');
+  for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, `${base} (${i}).wav`);
+  rec = new WavWriter(file, rate, channels, true);
+  await rec.ready;
+  return { path: file, name: path.basename(file) };
+});
+ipcMain.handle('rec:data', (_e, bytes) => rec && rec.write(bytes));
+ipcMain.handle('rec:stop', async (_e, discard) => {
+  const r = rec; rec = null;
+  if (!r) return {};
+  await r.close();
+  if (discard) await fs.promises.unlink(r.file).catch(() => {});
+  return {};
+});
+
+// ---------- mix of all tracks, sent by the window block by block ----------
+const mixes = new Map();
+ipcMain.handle('mix:begin', async (_e, { rate, channels }) => {
+  const w = new WavWriter(tmpFile('mix', 'wav'), rate, channels);
+  await w.ready;
+  const id = ++tmpCounter;
+  mixes.set(id, w);
+  return id;
+});
+ipcMain.handle('mix:write', (_e, id, bytes) => mixes.get(id).write(bytes));
+ipcMain.handle('mix:end', (_e, id) => mixes.get(id).close());
+async function dropMix(id) {
+  const w = mixes.get(id);
+  if (!w) return;
+  mixes.delete(id);
+  await w.close().catch(() => {});
+  await fs.promises.unlink(w.file).catch(() => {});
+}
+ipcMain.handle('mix:drop', (_e, id) => dropMix(id));
+app.on('will-quit', () => { for (const w of mixes.values()) { try { fs.closeSync(w.fd); } catch {} try { fs.unlinkSync(w.file); } catch {} } });
+// a job points at the mix by its number, or at an original file by its path
+const withInput = (job) => (job.mix ? { ...job, input: mixes.get(job.mix).file } : job);
+
 ipcMain.handle('render:preview', async (_e, job) => {
+  job = withInput(job);
   await ffmpegReady;
   if (!ffmpegPath) return { ok: false, error: T('noFfmpeg') };
   cancelled = false;
@@ -264,8 +387,8 @@ async function exportSeparate(job, outs) {
   const total = job.segments.reduce((a, [s, e]) => a + (e - s), 0);
   const end = job.segments[job.segments.length - 1][1];
   const send = (p, i) => win.webContents.send('render:progress', { p, key: 'exportN', i, n: outs.length });
-  let wav = null;
-  try {
+  let wav = job.mix ? job.input : null;   // the mix already is such a file
+  if (!wav) try {
     const { bavail, bsize } = await fs.promises.statfs(os.tmpdir());
     const need = end * (job.srcRate || 48000) * 4 * 8;   // up to 8 channels of 32-bit samples
     if (outs.length > 2 && bavail * bsize > need * 1.5) {
@@ -276,7 +399,7 @@ async function exportSeparate(job, outs) {
     }
   } catch { wav = null; }
 
-  const base = wav ? 0.2 : 0;
+  const base = wav && !job.mix ? 0.2 : 0;
   const done = new Array(outs.length).fill(0);
   let next = 0, finished = 0, error = null;
   const worker = async () => {
@@ -285,7 +408,7 @@ async function exportSeparate(job, outs) {
       const [s, e] = job.segments[i];
       const src = wav ? { input: wav, inputArgs: ['-ss', s.toFixed(6)], segments: [[0, e - s]] } : { segments: [[s, e]] };
       const res = await renderOne({
-        ...job, ...src, output: outs[i], metadataFrom: wav ? job.input : null,
+        ...job, ...src, output: outs[i], metadataFrom: job.metadataFrom || (wav && !job.mix ? job.input : null),
         onProgress: (p) => { done[i] = p * (e - s); send(base + (1 - base) * done.reduce((a, b) => a + b, 0) / total, Math.min(outs.length, finished + 1)); },
       });
       if (cancelled || res.code !== 0) { fs.unlink(outs[i], () => {}); if (!cancelled) error ??= lastError(res.stderr); return; }
@@ -294,13 +417,14 @@ async function exportSeparate(job, outs) {
   };
   const lanes = Math.max(1, Math.min(4, Math.floor(os.cpus().length / 2), outs.length));
   await Promise.all(Array.from({ length: lanes }, worker));
-  if (wav) fs.unlink(wav, () => {});
+  if (wav && !job.mix) fs.unlink(wav, () => {});
   if (cancelled) return { ok: false, cancelled: true };
   if (error !== null) return { ok: false, error };
   return { ok: true, outputs: outs };
 }
 
 ipcMain.handle('render:export', async (_e, job) => {
+  job = withInput(job);
   await ffmpegReady;
   if (!ffmpegPath) return { ok: false, error: T('noFfmpeg') };
   cancelled = false;
@@ -308,7 +432,8 @@ ipcMain.handle('render:export', async (_e, job) => {
   if (job.separate) {
     const { dir, name, ext } = path.parse(job.output);
     const outs = job.segments.map((_, i) => path.join(dir, `${name}_${String(i + 1).padStart(2, '0')}${ext}`));
-    if (outs.some((o) => o.toLowerCase() === path.resolve(job.input).toLowerCase())) return { ok: false, sameAsSource: true };
+    const sources = new Set([job.input, ...(job.sources || [])].map((p) => path.resolve(p).toLowerCase()));
+    if (outs.some((o) => sources.has(path.resolve(o).toLowerCase()))) return { ok: false, sameAsSource: true };
     const existing = outs.filter((o) => fs.existsSync(o));
     if (existing.length) {
       const r = await dialog.showMessageBox(win, {
@@ -344,7 +469,7 @@ ipcMain.handle('shell:openLink', async (_e, which) => {
 });
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('dialog:folder', async (_e, current) => {
-  const r = await dialog.showOpenDialog(win, { title: T('folderTitle'), defaultPath: current || undefined, properties: ['openDirectory', 'createDirectory'] });
+  const r = await dialog.showOpenDialog(win, { title: T('folderTitle'), defaultPath: current === 'music' ? app.getPath('music') : current || undefined, properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('shell:show', (_e, p) => { shell.showItemInFolder(p); return true; });

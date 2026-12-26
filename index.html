@@ -11,6 +11,8 @@
   <header class="toolbar">
     <div class="brand">✂ AudioCut</div>
     <button id="btnOpen" class="btn primary" data-i18n="open" data-i18n-title="open.title"></button>
+    <button id="btnAdd" class="btn" data-i18n="add" data-i18n-title="add.title"></button>
+    <button id="btnRec" class="btn rec" data-i18n-title="rec.title"><i></i><span class="rec-off" data-i18n="rec"></span><span class="rec-stop">Stop</span></button>
     <div class="sep"></div>
     <button id="btnPlay" class="btn icon" data-i18n-title="play.title">▶</button>
     <button id="btnStop" class="btn icon" data-i18n-title="stop.title">■</button>
@@ -33,16 +35,23 @@
 
   <div class="main">
     <section class="editor">
-      <div class="fileinfo" id="fileInfo" data-i18n="fileinfo.empty"></div>
+      <div class="inforow">
+        <div class="fileinfo" id="fileInfo" data-i18n="fileinfo.empty"></div>
+        <span class="projname"><span id="projDot" class="hidden" data-i18n-title="proj.dirty">● </span><span id="projName"></span></span>
+        <button id="btnOpenProj" class="btn small" data-i18n="proj.open" data-i18n-title="proj.open.title"></button>
+        <button id="btnSaveProj" class="btn small" data-i18n="proj.save" data-i18n-title="proj.save.title"></button>
+      </div>
+      <div class="recbar"><b data-i18n="rec.on"></b> <span id="recTime">0:00.0</span> <span class="meter"><i id="recMeter"></i></span> <span class="muted" id="recDevice"></span> <span class="muted" data-i18n="rec.hint"></span></div>
 
       <div class="timeline" id="timeline">
-        <canvas id="ruler" height="26"></canvas>
-        <canvas id="wave"></canvas>
+        <div class="tl-top"><div class="corner"><button id="btnAddTrack" class="btn small ghost" data-i18n="trk.add" data-i18n-title="trk.add.title"></button></div><div class="cv"><canvas id="ruler"></canvas></div></div>
+        <div class="tl-body"><div id="heads"></div><div class="cv"><canvas id="wave"></canvas></div></div>
         <div id="dropZone" class="dropzone">
           <div>
             <div class="big">🎵</div>
             <div data-i18n="drop.text"></div>
             <div class="muted">MP3, WAV, FLAC, OGG, M4A, OPUS, WMA, MP4…</div>
+            <button id="dropRec" class="btn" data-i18n="drop.rec"></button>
           </div>
         </div>
       </div>
@@ -57,9 +66,11 @@
           <button id="btnSetOut" class="btn small" data-i18n-title="setOut.title">O ]</button>
         </div>
         <div class="sep"></div>
+        <label class="scope hidden" id="scopeBox"><span data-i18n="scope"></span> <select id="optScope" data-i18n-title="scope.title"><option value="track" data-i18n="scope.track"></option><option value="all" data-i18n="scope.all"></option></select></label>
         <button id="btnCut" class="btn danger" data-i18n="cut" data-i18n-title="cut.title"></button>
         <button id="btnKeep" class="btn keep" data-i18n="keep" data-i18n-title="keep.title"></button>
         <button id="btnRestore" class="btn" data-i18n="restore" data-i18n-title="restore.title"></button>
+        <button id="btnSplit" class="btn" data-i18n="split" data-i18n-title="split.title"></button>
         <button id="btnInvert" class="btn" data-i18n="invert" data-i18n-title="invert.title"></button>
         <button id="btnClear" class="btn" data-i18n="clear" data-i18n-title="clear.title"></button>
         <button id="btnSilence" class="btn" data-i18n="silence" data-i18n-title="silence.title"></button>
@@ -237,6 +248,19 @@
       <kbd>P</kbd><span data-i18n="h.p"></span>
       <kbd>Ctrl+Z / Ctrl+Y</kbd><span data-i18n="h.undo"></span>
       <kbd>Ctrl+O / Ctrl+E</kbd><span data-i18n="h.openExport"></span>
+      <kbd>Ctrl+S</kbd><span data-i18n="h.save"></span>
+      <kbd>Ctrl+Shift+O</kbd><span data-i18n="proj.open.title2"></span>
+    </div>
+    <h3 class="help2" data-i18n="help.tracks"></h3>
+    <div class="helpgrid">
+      <kbd>N</kbd><span data-i18n="h.rec"></span>
+      <kbd>Ctrl+I / Ctrl+T</kbd><span data-i18n="h.addTrack"></span>
+      <kbd data-i18n="k.bar"></kbd><span data-i18n="h.bar"></span>
+      <kbd>S</kbd><span data-i18n="h.split"></span>
+      <kbd>Ctrl+C / X / V</kbd><span data-i18n="h.clip"></span>
+      <kbd>Ctrl+D</kbd><span data-i18n="h.dup"></span>
+      <kbd>↑ / ↓, M</kbd><span data-i18n="h.updown"></span>
+      <kbd data-i18n="k.ctrlWheel"></kbd><span data-i18n="h.ctrlWheel"></span>
     </div>
     <div class="row right"><button id="helpClose" class="btn primary">OK</button></div>
   </div>
@@ -250,6 +274,7 @@
     </header>
     <nav class="tabs" role="tablist">
       <button class="tab active" role="tab" data-tab="general" data-i18n="set.general"></button>
+      <button class="tab" role="tab" data-tab="rec" data-i18n="set.rec"></button>
       <button class="tab" role="tab" data-tab="export" data-i18n="ex.title"></button>
       <button class="tab" role="tab" data-tab="about" data-i18n="set.about"></button>
     </nav>
@@ -278,7 +303,29 @@
         <option value="5">5 s</option>
       </select>
     </label>
+    <div class="setrow"><span data-i18n="set.projFolder"></span>
+      <span class="folder">
+        <span id="setProjPath" class="muted"></span>
+        <button id="setProjPick" class="btn small" data-i18n="set.folder.pick"></button>
+        <button id="setProjClear" class="btn small ghost" data-i18n-title="set.recFolder.clear">✖</button>
+      </span>
+    </div>
     <label class="setrow"><span data-i18n="set.rememberFx"></span><input type="checkbox" id="setRememberFx"></label>
+    </section>
+    <section class="tabpane hidden" data-pane="rec">
+    <label class="setrow"><span data-i18n="set.mic"></span><select id="setMic"></select></label>
+    <label class="setrow"><span data-i18n="set.micCh"></span>
+      <select id="setMicStereo"><option value="1" data-i18n="set.micCh.1"></option><option value="2" data-i18n="set.micCh.2"></option></select>
+    </label>
+    <label class="setrow"><span data-i18n="set.micClean"></span><input type="checkbox" id="setMicClean"></label>
+    <div class="setrow"><span data-i18n="set.recFolder"></span>
+      <span class="folder">
+        <span id="setRecPath" class="muted"></span>
+        <button id="setRecPick" class="btn small" data-i18n="set.folder.pick"></button>
+        <button id="setRecClear" class="btn small ghost" data-i18n-title="set.recFolder.clear">✖</button>
+      </span>
+    </div>
+    <p class="muted" data-i18n="set.recHint"></p>
     </section>
     <section class="tabpane hidden" data-pane="export">
     <div class="setrow"><span data-i18n="set.folder"></span>
@@ -317,6 +364,9 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="i18n.js"></script>
+<script src="tracks.js"></script>
+<script src="project.js"></script>
+<script src="recorder.js"></script>
 <script src="renderer.js"></script>
 </body>
 </html>
