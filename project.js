@@ -48,7 +48,7 @@ async function saveProject(as = false) {
     toast(t('m.projSaveError', { err: e.message || e }), true, 9000);
     return false;
   }
-  S.projectPath = file;
+  S.projectPath = file; Start.remember(file);
   // something may have been edited while the file was being written
   setDirty(state[0] !== S.tracks || state[1] !== S.removed || state[2] !== JSON.stringify(S.fxSnap));
   refreshFileInfo();
@@ -68,8 +68,7 @@ async function openProject(file) {
   if (!file || recorder.active || recorder.busy || !(await mayDiscard())) return;
   const id = ++loadId;
   player.pause(); previewPlayer.clear();
-  loading++;
-  $('dropZone').classList.add('hidden');
+  loading++; Start.home = false; Start.sync();
   try {
     const { data, files } = await window.api.projectLoad(file);
     if (!data || data.app !== 'AudioCut' || !Array.isArray(data.tracks) || !Array.isArray(data.media)) throw new Error(t('m.projBad'));
@@ -104,7 +103,7 @@ async function openProject(file) {
     S.tracks = tracks; S.removed = mergeIntervals(pairs); S.undo = []; S.redo = []; S.sel = null; S.clipSel = 0; S.armed = 0;
     S.active = tracks[0]?.id || 0;
     applyFxState(Object.fromEntries(Object.entries({ ...FX_DEFAULTS, ...data.fx }).filter(([k]) => k in FX_DEFAULTS)));
-    S.projectPath = file;
+    S.projectPath = file; Start.remember(file);
     S.duration = tracksDuration(tracks);
     S.playhead = num(data.playhead, 0, 0, S.duration);
     setView(num(data.view?.start, 0, 0, 1e7), num(data.view?.end, S.duration || 30, 0, 1e7));

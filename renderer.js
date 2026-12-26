@@ -23,7 +23,7 @@ const EPS = 1e-4;
 
 // ================= preferences (settings window) =================
 const PREF_DEFAULTS = { wave: 'green', step: 1, rememberFx: true, folder: '', suffix: '_edit', openFolder: false,
-  micId: '', micStereo: false, micClean: false, recFolder: '', projFolder: '' };
+  micId: '', micStereo: false, micClean: false, recFolder: '', projFolder: '', theme: 'dark', accent: '#2f7de1' };
 const PREFS = { ...PREF_DEFAULTS };
 try {
   const saved = JSON.parse(localStorage.getItem('audiocut-prefs') || '{}');
@@ -35,15 +35,26 @@ const WAVE_COLORS = {
   purple: { base: '#a78bfa', sel: '#d6c8ff', dim: '#7561b0' },
   gray: { base: '#b4bccb', sel: '#eef1f6', dim: '#7b8290' },
 };
-const waveColors = () => WAVE_COLORS[PREFS.wave] || WAVE_COLORS.green;
+// colors of the canvases, they follow the theme
+const TH = {};
+function readTheme() {
+  const cs = getComputedStyle(document.documentElement), v = (n) => cs.getPropertyValue(n).trim(), light = !Brand.dark;
+  Object.assign(TH, { light, bg: v('--b-field'), panel: v('--b-bg1'), line: v('--b-bg3'), tick: v('--b-line'), text: v('--b-tx'), dim: v('--b-tx2'), accent: v('--b-acl'), cut: v('--cut'), sel: v('--sel'),
+    fg: (a) => (light ? `rgba(0,0,0,${a * 1.6})` : `rgba(255,255,255,${a})`), cutDim: light ? '#e3a3aa' : '#8a3a44', cutSel: light ? '#c9707a' : '#d8737c', cutOver: light ? '#e9b4ba' : '#6b2f37', recBg: light ? '#fbe9eb' : '#1c1417', head: light ? '#111111' : '#ffffff' });
+}
+// on a light background the same hues, only darker
+const toned = (c) => (TH.light ? { base: c.dim, sel: Brand.mix(c.dim, '#000000', 0.35), dim: Brand.mix(c.base, '#ffffff', 0.2) } : c);
+const waveBase = () => WAVE_COLORS[PREFS.wave] || WAVE_COLORS.green;
+const waveColors = () => toned(waveBase());
 // the first track has the color from the settings, the next ones take turns
 const TRACK_ONLY_COLORS = [{ base: '#f0a35e', sel: '#ffd3a8', dim: '#a3703f' }, { base: '#f08bb4', sel: '#ffc9de', dim: '#a35d79' }];
 function trackColors(tr) {
-  const all = [waveColors(), ...Object.values(WAVE_COLORS).filter((c) => c !== waveColors()), ...TRACK_ONLY_COLORS];
-  return all[tr.color % all.length];
+  const all = [waveBase(), ...Object.values(WAVE_COLORS).filter((c) => c !== waveBase()), ...TRACK_ONLY_COLORS];
+  return toned(all[tr.color % all.length]);
 }
 
 // ================= utils =================
+function setIcon(id, name) { const el = $(id); el.dataset.ic = name; el.innerHTML = Brand.icon(name, 16); }
 function fmt(t, ms = true) {
   if (!isFinite(t)) t = 0;
   const neg = t < 0; t = Math.abs(t);
@@ -274,7 +285,7 @@ const player = {
     this.pump();
     if (!this.timer) this.timer = setInterval(() => this.pump(), PUMP_MS);
     if (!this.raf) this.raf = requestAnimationFrame(tick);
-    $('btnPlay').textContent = '❚❚';
+    setIcon('btnPlay', 'pause');
     previewPlayer.stop();
     return t0;
   },
@@ -360,7 +371,7 @@ const player = {
     clearInterval(this.timer); this.timer = 0;
     cancelAnimationFrame(this.raf); this.raf = 0;
     this.playing = false;
-    $('btnPlay').textContent = '▶';
+    setIcon('btnPlay', 'play');
   },
 
   pause() {
@@ -416,7 +427,7 @@ const previewPlayer = {
     this.src.start(0, this.offset);
     this.startedAt = ctx.currentTime - this.offset;
     this.playing = true;
-    $('btnPrevPlay').textContent = '❚❚';
+    setIcon('btnPrevPlay', 'pause');
     const loop = () => {
       if (!this.playing) return;
       if (this.pos() >= this.buffer.duration) { this.offset = this.buffer.duration; this.stop(); this.updateUI(); return; }
@@ -431,7 +442,7 @@ const previewPlayer = {
     if (this.src) { try { this.src.stop(); } catch {} this.src.disconnect(); this.src = null; }
     if (this.playing) this.offset = Math.min(this.pos(), this.buffer ? this.buffer.duration : 0);
     this.playing = false;
-    $('btnPrevPlay').textContent = '▶';
+    setIcon('btnPrevPlay', 'play');
   },
   toggle() { this.playing ? (this.stop(), this.updateUI()) : this.play(); },
   seek(frac) {
@@ -522,15 +533,14 @@ async function addFiles(paths) {
   });
 }
 async function loadAll(paths, id, done, existing) {
-  loading++;
-  $('dropZone').classList.add('hidden');
+  loading++; Start.home = false; Start.sync();
   const medias = [];
   try {
     for (const p of paths) {
       try {
         const m = await loadMedia(p, id);
         if (id !== loadId) return;
-        medias.push(m);
+        medias.push(m); Start.remember(p);
       } catch (e) {
         if (id !== loadId) return;
         console.error(e);
@@ -551,13 +561,12 @@ async function loadAll(paths, id, done, existing) {
     if (id === loadId) {
       refreshFileInfo();
       if (!S.tracks.length) $('fileInfo').textContent = t('m.loadFailed');
-      $('dropZone').classList.toggle('hidden', S.tracks.length > 0);
     }
   }
 }
 function refreshFileInfo() {
   const el = $('fileInfo');
-  $('dropZone').classList.toggle('hidden', S.tracks.length > 0);
+  Start.sync();
   $('projName').textContent = S.projectPath ? fileName(S.projectPath) : '';
   $('projName').title = S.projectPath;
   $('btnSaveProj').disabled = !S.tracks.length;
@@ -644,6 +653,7 @@ function fitCanvas(c) {
   return false;
 }
 function resize() {
+  applyHeadsWidth();
   fitCanvas(waveC); fitCanvas(rulerC);
   renderHeads();
   if (fitCanvas(ovC)) ovCache = null;
@@ -750,7 +760,7 @@ function laneLayer(tr, H, selected) {
 
 function paintLane(g, W, H, tr, selected) {
   const dpr = window.devicePixelRatio || 1;
-  g.fillStyle = '#101217'; g.fillRect(0, 0, W, H);
+  g.fillStyle = TH.bg; g.fillRect(0, 0, W, H);
   const { start, end } = S.view;
   const spp = (end - start) / W;
   const strip = Math.round(STRIP * dpr), mid = strip + (H - strip) / 2;
@@ -760,15 +770,15 @@ function paintLane(g, W, H, tr, selected) {
 
   // grid
   const step = niceStep(spp);
-  g.strokeStyle = 'rgba(255,255,255,0.04)'; g.lineWidth = 1;
+  g.strokeStyle = TH.fg(0.04); g.lineWidth = 1;
   g.beginPath();
   for (let t = Math.ceil(start / step) * step; t < end; t += step) { const x = Math.round(tToX(t, W)) + 0.5; g.moveTo(x, 0); g.lineTo(x, H); }
   g.stroke();
 
   // clip bodies
-  g.fillStyle = 'rgba(255,255,255,0.035)';
+  g.fillStyle = TH.fg(0.035);
   for (const c of clips) { const x0 = Math.round(tToX(c.start, W)); g.fillRect(x0, 0, Math.max(1, Math.round(tToX(clipEnd(c), W)) - x0), H); }
-  g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(0, Math.round(mid), W, 1);
+  g.fillStyle = TH.fg(0.05); g.fillRect(0, Math.round(mid), W, 1);
 
   // removed regions: tint and hatching
   if (removed.length) {
@@ -809,15 +819,15 @@ function paintLane(g, W, H, tr, selected) {
     const left = Math.max(x0, 0), room = Math.min(x1, W) - left - 10 * dpr;
     if (room > 24 * dpr) {
       g.save(); g.beginPath(); g.rect(left, 0, room + 6 * dpr, strip); g.clip();
-      g.fillStyle = on ? '#0e1014' : '#dfe4ee'; g.fillText(c.media.name, left + 5 * dpr, strip / 2 + 0.5);
+      g.fillStyle = on ? (TH.light ? '#ffffff' : '#111111') : TH.text; g.fillText(c.media.name, left + 5 * dpr, strip / 2 + 0.5);
       g.restore();
     }
-    g.fillStyle = on ? wc.base : 'rgba(255,255,255,0.22)';
+    g.fillStyle = on ? wc.base : TH.fg(0.22);
     if (x0 >= 0) g.fillRect(x0, 0, 1, H);
     if (x1 <= W) g.fillRect(x1 - 1, 0, 1, H);
   }
   g.textBaseline = 'alphabetic';
-  g.fillStyle = '#2d323d'; g.fillRect(0, H - 1, W, 1);
+  g.fillStyle = TH.line; g.fillRect(0, H - 1, W, 1);
 }
 
 function paintClip(g, W, H, mid, strip, c, removed, selected, wc) {
@@ -839,7 +849,7 @@ function paintClip(g, W, H, mid, strip, c, removed, selected, wc) {
     // tint removed parts by overdrawing
     for (const [a, b] of removed) {
       g.save(); g.beginPath(); g.rect(tToX(a, W), 0, tToX(b, W) - tToX(a, W), H); g.clip();
-      line('#ff5d6c'); g.restore();
+      line(TH.cut); g.restore();
     }
     if (spp * sr < 0.12) {
       g.fillStyle = wc.base;
@@ -847,7 +857,7 @@ function paintClip(g, W, H, mid, strip, c, removed, selected, wc) {
     }
     return;
   }
-  const cKept = selected ? wc.sel : wc.base, cRem = selected ? '#d8737c' : '#8a3a44';
+  const cKept = selected ? wc.sel : wc.base, cRem = selected ? TH.cutSel : TH.cutDim;
   const cEnd = clipEnd(c);
   const xa = Math.max(0, Math.floor(tToX(c.start, W))), xb = Math.min(W, Math.ceil(tToX(cEnd, W)));
   let ri = 0, color = '';
@@ -870,12 +880,12 @@ function drawRecording(g, W) {
   const dpr = window.devicePixelRatio || 1, { y, h } = laneBox(i), strip = Math.round(STRIP * dpr);
   const from = recorder.from, x0 = Math.max(0, Math.round(tToX(from, W))), x1 = Math.min(W, Math.round(tToX(S.playhead, W)));
   if (x1 <= x0) return;
-  g.fillStyle = '#1c1417'; g.fillRect(x0, y, x1 - x0, h - 1);
-  g.fillStyle = '#ff5d6c'; g.globalAlpha = 0.6; g.fillRect(x0, y, x1 - x0, strip); g.globalAlpha = 1;
+  g.fillStyle = TH.recBg; g.fillRect(x0, y, x1 - x0, h - 1);
+  g.fillStyle = TH.cut; g.globalAlpha = 0.6; g.fillRect(x0, y, x1 - x0, strip); g.globalAlpha = 1;
   const mid = y + strip + (h - strip) / 2, amp = ((h - strip) / 2) * 0.92;
   const spp = (S.view.end - S.view.start) / W, shift = recorder.skip() - from;
   const wide = spp * ctx.sampleRate > 8192, pk = wide ? recorder.coarse : recorder.peaks, block = (wide ? 4096 : PEAK_BLOCK) / ctx.sampleRate, n = pk.length / 2;
-  g.fillStyle = '#ff8a95';
+  g.fillStyle = TH.cut;
   for (let x = x0; x < x1; x++) {
     const t0 = S.view.start + x * spp + shift, b1 = Math.min(n, Math.max(Math.floor(t0 / block) + 1, Math.ceil((t0 + spp) / block)));
     let mn = 1, mx = -1;
@@ -895,7 +905,7 @@ function drawWave() {
     Math.round(tToX(S.playhead, W)), hov, recorder.active ? recorder.frames : ''].join();
   if (key === shown.wave) return;
   shown.wave = key;
-  g.fillStyle = '#101217'; g.fillRect(0, 0, W, H);
+  g.fillStyle = TH.bg; g.fillRect(0, 0, W, H);
   if (!S.tracks.length) return;
 
   let selTop = H, selBottom = 0;
@@ -908,7 +918,7 @@ function drawWave() {
       if (x1 > x0) g.drawImage(laneLayer(tr, h, true), x0, 0, x1 - x0, h, x0, y, x1 - x0, h);
       selTop = Math.min(selTop, y); selBottom = Math.max(selBottom, y + h);
     }
-    if (S.tracks.length > 1 && tr.id === S.active) { g.strokeStyle = 'rgba(79,157,255,0.55)'; g.lineWidth = dpr; g.strokeRect(-2, y + 0.5, W + 4, h - 1.5); }
+    if (S.tracks.length > 1 && tr.id === S.active) { g.strokeStyle = TH.accent; g.globalAlpha = 0.6; g.lineWidth = dpr; g.strokeRect(-2, y + 0.5, W + 4, h - 1.5); g.globalAlpha = 1; }
   });
   if (layers.size > S.tracks.length * 2) for (const id of layers.keys()) if (!S.tracks.some((tr) => tr.id === parseInt(id, 10))) layers.delete(id);
   if (recorder.active) drawRecording(g, W);
@@ -916,11 +926,11 @@ function drawWave() {
   // selection edges
   if (S.sel && selBottom > selTop) {
     selTop = Math.max(0, selTop); selBottom = Math.min(H, selBottom);
-    g.strokeStyle = '#f5c542'; g.lineWidth = 1.5 * dpr;
+    g.strokeStyle = TH.sel; g.lineWidth = 1.5 * dpr;
     for (const t of [S.sel.a, S.sel.b]) {
       const x = Math.round(tToX(t, W)) + 0.5;
       g.beginPath(); g.moveTo(x, selTop); g.lineTo(x, selBottom); g.stroke();
-      g.fillStyle = '#f5c542';
+      g.fillStyle = TH.sel;
       g.beginPath(); g.moveTo(x - 6 * dpr, selTop); g.lineTo(x + 6 * dpr, selTop); g.lineTo(x, selTop + 8 * dpr); g.fill();
     }
   }
@@ -928,21 +938,21 @@ function drawWave() {
   // playhead
   if (S.playhead >= start && S.playhead <= end) {
     const x = Math.round(tToX(S.playhead, W)) + 0.5;
-    g.strokeStyle = recorder.active ? '#ff5d6c' : '#ffffff'; g.lineWidth = 1.5 * dpr;
+    g.strokeStyle = recorder.active ? TH.cut : TH.head; g.lineWidth = 1.5 * dpr;
     g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
   }
 
   // hover line
   if (hoverX != null && !dragState) {
-    g.strokeStyle = 'rgba(255,255,255,0.25)'; g.lineWidth = 1;
+    g.strokeStyle = TH.fg(0.25); g.lineWidth = 1;
     g.beginPath(); g.moveTo(hoverX * dpr + 0.5, 0); g.lineTo(hoverX * dpr + 0.5, H); g.stroke();
     const t = xToT(hoverX * dpr, W);
-    g.font = `${11 * dpr}px Consolas, monospace`;
+    g.font = `${11 * dpr}px "Cascadia Mono", Consolas, monospace`;
     const label = fmt(t);
     const tw = g.measureText(label).width;
     const lx = Math.min(W - tw - 8 * dpr, hoverX * dpr + 6 * dpr);
-    g.fillStyle = 'rgba(16,18,23,0.85)'; g.fillRect(lx - 3 * dpr, H - 18 * dpr, tw + 6 * dpr, 15 * dpr);
-    g.fillStyle = '#c8cdd8'; g.fillText(label, lx, H - 6 * dpr);
+    g.globalAlpha = 0.85; g.fillStyle = TH.bg; g.fillRect(lx - 3 * dpr, H - 18 * dpr, tw + 6 * dpr, 15 * dpr); g.globalAlpha = 1;
+    g.fillStyle = TH.text; g.fillText(label, lx, H - 6 * dpr);
   }
 }
 
@@ -952,14 +962,14 @@ function drawRuler() {
   const key = [W, H, S.view.start, S.view.end, idOf(S.removed), S.tracks.length, S.sel ? S.sel.a + ':' + S.sel.b : ''].join();
   if (key === shown.ruler) return;
   shown.ruler = key;
-  g.fillStyle = '#171a20'; g.fillRect(0, 0, W, H);
+  g.fillStyle = TH.panel; g.fillRect(0, 0, W, H);
   if (!S.tracks.length) return;
   const { start, end } = S.view;
   const spp = (end - start) / W;
   const step = niceStep(spp);
   const minor = step / 5;
-  g.strokeStyle = '#3a404d'; g.fillStyle = '#8a92a3';
-  g.font = `${10.5 * dpr}px Consolas, monospace`;
+  g.strokeStyle = TH.tick; g.fillStyle = TH.dim;
+  g.font = `${10.5 * dpr}px "Cascadia Mono", Consolas, monospace`;
   g.lineWidth = 1;
   g.beginPath();
   for (let t = Math.ceil(start / minor) * minor; t < end; t += minor) {
@@ -993,12 +1003,12 @@ function drawOverview() {
   const key = [base, S.view.start, S.view.end, S.sel ? S.sel.a + ':' + S.sel.b : '', px].join();
   if (key === shown.over) return;
   shown.over = key;
-  if (!S.tracks.length) { g.fillStyle = '#101217'; g.fillRect(0, 0, W, H); return; }
+  if (!S.tracks.length) { g.fillStyle = TH.bg; g.fillRect(0, 0, W, H); return; }
   if (!ovCache || ovCache.key !== base) {
     if (ovCache && (dragState || recorder.active) && ovCache.width === W) { /* repainted when the drag or recording ends */ } else {
       const off = document.createElement('canvas'); off.width = W; off.height = H;
       const o = off.getContext('2d');
-      o.fillStyle = '#101217'; o.fillRect(0, 0, W, H);
+      o.fillStyle = TH.bg; o.fillRect(0, 0, W, H);
       const spp = T / W, mid = H / 2;
       const top = new Float32Array(W), low = new Float32Array(W);
       for (const tr of S.tracks) {
@@ -1015,7 +1025,7 @@ function drawOverview() {
       for (let x = 0; x < W; x++) {
         const tc = (x + 0.5) * spp;
         while (ri < S.removed.length && S.removed[ri][1] <= tc) ri++;
-        o.fillStyle = ri < S.removed.length && S.removed[ri][0] <= tc ? '#6b2f37' : dim;
+        o.fillStyle = ri < S.removed.length && S.removed[ri][0] <= tc ? TH.cutOver : dim;
         const y0 = mid - top[x] * mid;
         o.fillRect(x, y0, 1, Math.max(1, mid - low[x] * mid - y0));
       }
@@ -1024,15 +1034,15 @@ function drawOverview() {
   }
   g.drawImage(ovCache, 0, 0);
   const x0 = (S.view.start / T) * W, x1 = (S.view.end / T) * W;
-  g.fillStyle = 'rgba(0,0,0,0.45)';
+  g.fillStyle = TH.light ? 'rgba(120,120,120,0.35)' : 'rgba(0,0,0,0.45)';
   g.fillRect(0, 0, x0, H); g.fillRect(x1, 0, W - x1, H);
-  g.strokeStyle = '#4f9dff'; g.lineWidth = 2;
+  g.strokeStyle = TH.accent; g.lineWidth = 2;
   g.strokeRect(x0 + 1, 1, Math.max(2, x1 - x0 - 2), H - 2);
   if (S.sel) {
     g.fillStyle = 'rgba(245,197,66,0.3)';
     g.fillRect((S.sel.a / T) * W, 0, ((S.sel.b - S.sel.a) / T) * W, H);
   }
-  g.fillStyle = '#fff'; g.fillRect(px - 1, 0, 2, H);
+  g.fillStyle = TH.head; g.fillRect(px - 1, 0, 2, H);
 }
 
 const timeNow = $('timeDisplay').firstChild, timeAll = $('timeDisplay').querySelector('span').firstChild;
@@ -1043,6 +1053,33 @@ function updateTimeDisplay() {
 }
 
 // ================= track heads =================
+// Width of the column: from what still fits all controls up to a third of the timeline.
+// The chosen width is remembered even while a small window forces a narrower one.
+const HEADS_DEFAULT = 206, HEADS_MIN = 176, HEADS_MIN_TALL = 124, TALL_LANE = 108;
+let headsWish = +localStorage.getItem('audiocut-heads') || HEADS_DEFAULT;
+function applyHeadsWidth() {
+  const scrollbar = headsEl.offsetWidth - headsEl.clientWidth - 1;     // 1 = border
+  const min = (headsEl.classList.contains('tall') ? HEADS_MIN_TALL : HEADS_MIN) + Math.max(0, scrollbar), max = Math.max(min, Math.floor($('timeline').clientWidth / 3));
+  const w = Math.round(clamp(headsWish, min, max)) + 'px';
+  if ($('timeline').style.getPropertyValue('--heads') !== w) $('timeline').style.setProperty('--heads', w);
+  return parseInt(w, 10);
+}
+{
+  const grip = $('headResize');
+  let from = null;
+  const done = () => { if (from) { from = null; grip.classList.remove('on'); localStorage.setItem('audiocut-heads', headsWish); } };
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add('on');
+    from = { x: e.clientX, w: headsEl.offsetWidth };
+  });
+  grip.addEventListener('pointermove', (e) => { if (from) { headsWish = from.w + e.clientX - from.x; headsWish = applyHeadsWidth(); } });
+  grip.addEventListener('pointerup', done);
+  grip.addEventListener('lostpointercapture', done);
+  grip.addEventListener('dblclick', () => { headsWish = HEADS_DEFAULT; applyHeadsWidth(); localStorage.setItem('audiocut-heads', headsWish); });
+}
 let headsKey = '';
 function renderHeads() {
   const key = S.tracks.map((tr) => tr.id).join();
@@ -1053,12 +1090,13 @@ function renderHeads() {
       el.className = 'head'; el.dataset.id = tr.id;
       el.innerHTML = `<div class="hrow"><i class="dot"></i><input class="hname" type="text" spellcheck="false" maxlength="60">
         <button class="hb arm" data-act="arm" data-i18n-title="trk.arm">●</button><button class="hb" data-act="mute" data-i18n-title="trk.mute">M</button><button class="hb solo" data-act="solo" data-i18n-title="trk.solo">S</button><button class="hb del" data-act="del" data-i18n-title="trk.del">✕</button></div>
-        <div class="hrow hs"><input type="range" class="hvol" min="-40" max="12" step="0.5"><output class="hv"></output><input type="range" class="hpan" min="-1" max="1" step="0.05"></div>`;
+        <div class="hrow hs"><input type="range" class="hvol" min="-40" max="12" step="0.5"><output class="hv"></output><input type="range" class="hpan" min="-1" max="1" step="0.05"><output class="hp"></output></div>`;
       return el;
     }));
     applyI18n(headsEl);
   }
   const h = laneH();
+  headsEl.classList.toggle('tall', h >= TALL_LANE);
   S.tracks.forEach((tr, i) => {
     const el = headsEl.children[i], q = (s) => el.querySelector(s);
     el.style.height = h + 'px';
@@ -1071,10 +1109,12 @@ function renderHeads() {
     q('.solo').classList.toggle('on', tr.solo);
     q('.hvol').value = tr.vol; q('.hpan').value = tr.pan;
     q('.hv').textContent = (tr.vol > 0 ? '+' : '') + tr.vol + ' dB';
+    q('.hp').textContent = tr.pan ? t(tr.pan < 0 ? 'trk.l' : 'trk.r') + ' ' + Math.round(Math.abs(tr.pan) * 100) : t('trk.center');
     q('.hvol').title = `${t('fx.volume')}: ${q('.hv').textContent}`;
     q('.hpan').title = `${t('trk.pan')}: ${tr.pan ? Math.round(Math.abs(tr.pan) * 100) + '% ' + t(tr.pan < 0 ? 'trk.left' : 'trk.right') : t('trk.center')}`;
   });
   $('scopeBox').classList.toggle('hidden', S.tracks.length < 2);
+  applyHeadsWidth();
 }
 const patchTrack = (id, change) => S.tracks.map((tr) => (tr.id === id ? { ...tr, ...change } : tr));
 function setActive(id) {
@@ -1847,7 +1887,7 @@ $('btnOpenProj').onclick = async () => openProject(await window.api.projectOpenD
 // the window is being closed and the answer was to save first
 window.api.onSaveAndClose(async () => { if (await saveProject()) window.api.closeNow(); });
 $('btnRec').onclick = () => recorder.toggle();
-$('dropZone').onclick = (e) => { if (e.target.id === 'dropRec') recorder.start(); else $('btnOpen').click(); };
+$('btnHome').onclick = () => Start.toggle();
 $('btnPlay').onclick = () => player.toggle();
 $('btnStop').onclick = () => { if (recorder.active) { recorder.stop(); return; } player.pause(); S.playhead = S.sel ? S.sel.a : 0; draw(); };
 $('btnUndo').onclick = undo;
@@ -1902,12 +1942,14 @@ window.addEventListener('keydown', (e) => {
     if (recorder.active) { recorder.stop(); return; }
     $('silenceModal').classList.add('hidden'); $('helpModal').classList.add('hidden');
     if (!$('settingsModal').classList.contains('hidden')) cancelSettings();
+    if (!modal && Start.visible) { Start.toggle(false); return; }
     if (!modal) { if (S.sel || S.clipSel) { S.sel = null; S.clipSel = 0; updateSelInputs(); draw(); } else player.pause(); }
     return;
   }
   if (modal || !$('progressModal').classList.contains('hidden')) return;
   const k = e.key.toLowerCase();
   if (e.ctrlKey && k === ',') { e.preventDefault(); openSettings(); return; }
+  if (Start.home && !e.ctrlKey && k.length === 1) Start.toggle(false); // a command for the project goes back to it
   if (recorder.active) { if (e.key === ' ' || k === 'n') { e.preventDefault(); recorder.stop(); } return; }
   if (e.ctrlKey && k === 'o' && !e.shiftKey) { e.preventDefault(); $('btnOpen').click(); return; }
   if (e.ctrlKey && k === 's') { e.preventDefault(); saveProject(e.shiftKey); return; }
@@ -1967,6 +2009,7 @@ document.addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON' ||
 // ================= init =================
 const ffmpegReady = window.api.ffmpegInfo().then((info) => { S.ffmpeg = info; S.ffmpegChecked = true; });
 (async function init() {
+  applyTheme();
   setLanguage(LANG);
   loadSettings();
   S.fxSnap = getFxState();
@@ -1994,8 +2037,9 @@ function setLanguage(lang) {
   if (!I18N[lang]) return;
   LANG = lang;
   localStorage.setItem('audiocut-lang', lang);
-  $('langSelect').value = lang;
+  Brand.setLang(lang);
   applyI18n();
+  if (Start.visible) Start.render();
   refreshPrefsUI();
   refreshFxLabels();
   updateStatus();
@@ -2006,26 +2050,17 @@ function setLanguage(lang) {
   else if ($('prevTime').textContent !== '—') $('prevTime').textContent = t('preview.changed');
   window.api.setLang(lang);
 }
-$('langSelect').addEventListener('change', (e) => { setLanguage(e.target.value); e.target.blur(); });
 
-// ================= settings window =================
+// ================= preferences: effects on the page (the window itself is in settings.js) =================
+function applyTheme() {
+  Brand.apply({ theme: PREFS.theme, accent: PREFS.accent, after: () => {
+    readTheme(); layers.clear(); ovCache = null; shown.wave = shown.ruler = shown.over = '';
+    document.documentElement.style.setProperty('--wave', waveColors().base);
+    if (S.tracks.length) renderHeads();
+    draw();
+  } });
+}
 function refreshPrefsUI() {
-  $('setWave').value = PREFS.wave;
-  $('setStep').value = String(PREFS.step);
-  $('setRememberFx').checked = PREFS.rememberFx;
-  $('setSuffix').value = PREFS.suffix;
-  $('setOpenFolder').checked = PREFS.openFolder;
-  $('setFolderPath').textContent = PREFS.folder || t('set.folder.source');
-  $('setFolderPath').title = PREFS.folder;
-  $('setFolderClear').classList.toggle('hidden', !PREFS.folder);
-  $('setRecPath').textContent = PREFS.recFolder || t('set.recFolder.default');
-  $('setRecPath').title = PREFS.recFolder;
-  $('setRecClear').classList.toggle('hidden', !PREFS.recFolder);
-  $('setProjPath').textContent = PREFS.projFolder || t('set.projFolder.default');
-  $('setProjPath').title = PREFS.projFolder;
-  $('setProjClear').classList.toggle('hidden', !PREFS.projFolder);
-  $('setMicStereo').value = PREFS.micStereo ? '2' : '1';
-  $('setMicClean').checked = PREFS.micClean;
   document.querySelector('[data-i18n="h.arrows"]').textContent = t('h.arrows', { step: PREFS.step });
   document.documentElement.style.setProperty('--wave', waveColors().base);
 }
@@ -2034,67 +2069,6 @@ function setPref(key, value) {
   localStorage.setItem('audiocut-prefs', JSON.stringify(PREFS));
   refreshPrefsUI();
   if (key === 'wave') { renderHeads(); draw(); }
-}
-// changes are visible at once; Cancel brings back the state from when the window was opened
-let settingsBackup = null;
-function openSettings() {
-  settingsBackup = { prefs: { ...PREFS }, lang: LANG };
-  refreshPrefsUI();
-  showSettingsTab('general');
-  $('settingsModal').classList.remove('hidden');
-}
-function closeSettings() {
-  settingsBackup = null;
-  $('settingsModal').classList.add('hidden');
-}
-function cancelSettings() {
-  if (settingsBackup) {
-    const { prefs, lang } = settingsBackup;
-    for (const [k, v] of Object.entries(prefs)) if (PREFS[k] !== v) setPref(k, v);
-    if (lang !== LANG) setLanguage(lang);
-  }
-  closeSettings();
-}
-function showSettingsTab(name) {
-  document.querySelectorAll('#settingsModal .tab').forEach((b) => {
-    b.classList.toggle('active', b.dataset.tab === name);
-    b.setAttribute('aria-selected', b.dataset.tab === name);
-  });
-  document.querySelectorAll('#settingsModal .tabpane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== name));
-  if (name === 'rec') listMics();
-}
-// microphones connected now; a chosen one that is unplugged stays on the list
-async function listMics() {
-  const mics = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications');
-  const sel = $('setMic');
-  sel.replaceChildren(new Option(t('set.mic.default'), ''), ...mics.map((d) => new Option(d.label || d.deviceId.slice(0, 8), d.deviceId)));
-  if (PREFS.micId && !mics.some((d) => d.deviceId === PREFS.micId)) sel.append(new Option(t('set.mic.gone'), PREFS.micId));
-  sel.value = PREFS.micId;
-}
-document.querySelectorAll('#settingsModal .tab').forEach((b) => { b.onclick = () => showSettingsTab(b.dataset.tab); });
-async function openLink(which) {
-  if (!(await window.api.openLink(which))) toast(t('m.linkFailed'), true);
+  if (key === 'theme' || key === 'accent') applyTheme();
 }
 $('btnSettings').onclick = openSettings;
-$('setSave').onclick = closeSettings;
-$('setCancel').onclick = cancelSettings;
-$('setX').onclick = cancelSettings;
-$('setWave').addEventListener('change', (e) => { setPref('wave', e.target.value); e.target.blur(); });
-$('setStep').addEventListener('change', (e) => { setPref('step', +e.target.value); e.target.blur(); });
-$('setRememberFx').addEventListener('change', (e) => setPref('rememberFx', e.target.checked));
-$('setOpenFolder').addEventListener('change', (e) => setPref('openFolder', e.target.checked));
-// characters Windows does not allow in file names are dropped
-$('setSuffix').addEventListener('change', (e) => setPref('suffix', e.target.value.replace(/[\\/:*?"<>|]/g, '').trimEnd()));
-$('setFolderPick').onclick = async () => { const p = await window.api.pickFolder(PREFS.folder); if (p) setPref('folder', p); };
-$('setFolderClear').onclick = () => setPref('folder', '');
-$('setMic').addEventListener('change', (e) => { setPref('micId', e.target.value); e.target.blur(); });
-$('setMicStereo').addEventListener('change', (e) => { setPref('micStereo', e.target.value === '2'); e.target.blur(); });
-$('setMicClean').addEventListener('change', (e) => setPref('micClean', e.target.checked));
-$('setRecPick').onclick = async () => { const p = await window.api.pickFolder(PREFS.recFolder); if (p) setPref('recFolder', p); };
-$('setProjPick').onclick = async () => { const p = await window.api.pickFolder(PREFS.projFolder || 'music'); if (p) setPref('projFolder', p); };
-$('setProjClear').onclick = () => setPref('projFolder', '');
-$('setRecClear').onclick = () => setPref('recFolder', '');
-$('setReset').onclick = () => { for (const [k, v] of Object.entries(PREF_DEFAULTS)) setPref(k, v); };
-$('linkProfile').onclick = (e) => { e.preventDefault(); openLink('profile'); };
-$('linkRepo').onclick = (e) => { e.preventDefault(); openLink('repo'); };
-window.api.appVersion().then((v) => { $('appVersion').textContent = v; });

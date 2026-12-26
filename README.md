@@ -14,6 +14,7 @@ Szybkie narzędzie do wycinania fragmentów audio na Windows (Electron + ffmpeg)
 - `renderer.js`, `index.html`, `style.css` – interfejs, oś czasu, odtwarzanie (Web Audio)
 - `tracks.js` – ścieżki i klipy oraz miks ścieżek do eksportu
 - `project.js` – zapis i wczytywanie projektów
+- `ask.js` – pytania (np. o zapis) w stylu programu
 - `recorder.js`, `rec-worklet.js`, `wav.js` – nagrywanie z mikrofonu i zapis WAV
 - `i18n.js` – tłumaczenia interfejsu (PL / EN)
 - `test/serve.js` + `test/mock.js` – podgląd interfejsu w przeglądarce bez Electrona
@@ -50,7 +51,7 @@ i obok aplikacji — można po prostu wrzucić `ffmpeg.exe` do `dist\AudioCut-wi
   gdy zmienią miejsce, program szuka ich obok projektu, a potem pyta, gdzie są
 - Domyślnie otwiera się systemowy folder Muzyka (do zmiany w ustawieniach)
 
-- **⚙ Ustawienia** (Ctrl+,): język (polski / English), mikrofon, kolor fali, krok kursora, pamiętanie efektów,
+- **Ustawienia** (Ctrl+,): język (polski / English), motyw i kolor akcentu, mikrofon, kolor fali, krok kursora, pamiętanie efektów,
   domyślny folder i dopisek nazwy przy eksporcie, link do profilu twórcy
 
-Pełna lista skrótów: przycisk **⌨ Skróty** w aplikacji.
+Pełna lista skrótów: przycisk **Skróty** w aplikacji.

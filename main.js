@@ -84,7 +84,7 @@ function createWindow() {
     height: 860,
     minWidth: 1000,
     minHeight: 640,
-    backgroundColor: '#14161b',
+    backgroundColor: '#161616',
     title: 'AudioCut',
     icon: path.join(__dirname, 'icon.png'),
     autoHideMenuBar: true,
@@ -113,13 +113,38 @@ function createWindow() {
   if (arg) win.webContents.once('did-finish-load', () => win.webContents.send('open-path', arg));
 }
 
+// ---------- questions ----------
+// Shown by the page (ask.js). If the page does not respond, a system box is used, so that
+// the window can always be closed. Resolves with the id of the chosen button.
+const asks = new Map();
+let askCounter = 0;
+function ask(q) {
+  if (win.isMinimized()) win.restore();
+  win.show();
+  return new Promise((resolve) => {
+    const id = ++askCounter;
+    const native = async () => {
+      if (!asks.delete(id)) return;
+      if (win.isDestroyed()) { resolve(q.cancel); return; }
+      if (!win.webContents.isCrashed()) win.webContents.send('ask:drop', id);
+      const at = (b) => q.buttons.findIndex((x) => x.id === b);
+      const r = await dialog.showMessageBox(win, { type: 'warning', buttons: q.buttons.map((b) => b.text), defaultId: at(q.focus), cancelId: at(q.cancel), noLink: true, message: q.title, detail: q.detail });
+      resolve(q.buttons[r.response].id);
+    };
+    asks.set(id, { resolve, timer: setTimeout(native, 3000) });
+    if (win.webContents.isCrashed()) native(); else win.webContents.send('ask', { ...q, id });
+  });
+}
+ipcMain.on('ask:seen', (_e, id) => clearTimeout(asks.get(id)?.timer));
+ipcMain.on('ask:answer', (_e, id, button) => { const a = asks.get(id); if (a) { asks.delete(id); clearTimeout(a.timer); a.resolve(button); } });
+
 // unsaved work is not thrown away without asking
 let dirty = false, asking = false;
 async function askSave() {
-  const r = await dialog.showMessageBox(win, {
-    type: 'warning', buttons: [T('dirtySave'), T('dirtyGo'), T('cancel')], defaultId: 0, cancelId: 2, noLink: true, message: T('dirtyMsg'), detail: T('dirtyDetail'),
+  return ask({
+    title: T('dirtyMsg'), detail: T('dirtyDetail'), icon: 'save', focus: 'save', cancel: 'cancel',
+    buttons: [{ id: 'discard', text: T('dirtyGo'), kind: 'danger first' }, { id: 'cancel', text: T('cancel') }, { id: 'save', text: T('dirtySave'), kind: 'primary' }],
   });
-  return ['save', 'discard', 'cancel'][r.response];
 }
 ipcMain.handle('app:closeNow', () => { dirty = false; win.close(); });
 ipcMain.handle('app:setDirty', (_e, d) => { dirty = !!d; });
@@ -163,11 +188,11 @@ ipcMain.handle('project:load', async (_e, file) => {
   return { data, files };
 });
 ipcMain.handle('project:locate', async (_e, missing) => {
-  const r = await dialog.showMessageBox(win, {
-    type: 'warning', buttons: [T('missFind'), T('missSkip')], defaultId: 0, cancelId: 1, noLink: true,
-    message: T('missMsg').replace('{f}', () => path.basename(String(missing))), detail: `${T('missDetail')}\n${missing}`,
+  const answer = await ask({
+    title: T('missMsg').replace('{f}', () => path.basename(String(missing))), detail: `${T('missDetail')}\n${missing}`, icon: 'file', focus: 'find', cancel: 'skip',
+    buttons: [{ id: 'skip', text: T('missSkip') }, { id: 'find', text: T('missFind'), kind: 'primary' }],
   });
-  if (r.response !== 0) return null;
+  if (answer !== 'find') return null;
   const o = await dialog.showOpenDialog(win, { title: path.basename(String(missing)), properties: ['openFile'], defaultPath: app.getPath('music') });
   return o.canceled ? null : o.filePaths[0];
 });
@@ -436,11 +461,11 @@ ipcMain.handle('render:export', async (_e, job) => {
     if (outs.some((o) => sources.has(path.resolve(o).toLowerCase()))) return { ok: false, sameAsSource: true };
     const existing = outs.filter((o) => fs.existsSync(o));
     if (existing.length) {
-      const r = await dialog.showMessageBox(win, {
-        type: 'warning', buttons: [T('overwrite'), T('cancel')], defaultId: 1, cancelId: 1, noLink: true,
-        message: T('overwriteMsg').replace('{n}', existing.length), detail: existing.slice(0, 5).map((o) => path.basename(o)).join('\n') + (existing.length > 5 ? '\n…' : ''),
+      const answer = await ask({
+        focus: 'cancel', cancel: 'cancel', buttons: [{ id: 'cancel', text: T('cancel') }, { id: 'overwrite', text: T('overwrite'), kind: 'danger' }],
+        title: T('overwriteMsg').replace('{n}', existing.length), detail: existing.slice(0, 5).map((o) => path.basename(o)).join('\n') + (existing.length > 5 ? '\n…' : ''),
       });
-      if (r.response !== 0) return { ok: false, cancelled: true };
+      if (answer !== 'overwrite') return { ok: false, cancelled: true };
     }
     return exportSeparate(job, outs);
   } else {
@@ -467,6 +492,7 @@ ipcMain.handle('shell:openLink', async (_e, which) => {
   if (!Object.hasOwn(LINKS, which)) return false;
   try { await shell.openExternal(LINKS[which]); return true; } catch { return false; }
 });
+ipcMain.handle('file:exist', (_e, list) => Promise.all((Array.isArray(list) ? list : []).slice(0, 20).map((p) => fs.promises.access(p).then(() => true, () => false))));
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('dialog:folder', async (_e, current) => {
   const r = await dialog.showOpenDialog(win, { title: T('folderTitle'), defaultPath: current === 'music' ? app.getPath('music') : current || undefined, properties: ['openDirectory', 'createDirectory'] });
