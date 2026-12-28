@@ -1,60 +1,76 @@
 # AudioCut
 
-Szybkie narzędzie do wycinania fragmentów audio na Windows (Electron + ffmpeg).
+A fast audio cutter for Windows. Use it to remove mistakes and silence from a recording, shorten a song, take the sound out of a video, record your voice over other tracks and save the result in the format you need.
 
-## Uruchomienie
-- Gotowa aplikacja: [najnowsze wydanie](https://github.com/Exoriem/AudioCut/releases/latest) (rozpakuj .zip i uruchom `AudioCut.exe`)
-- Zbudowana aplikacja: `dist\AudioCut-win32-x64\AudioCut.exe`
-- Z kodu: `npm install`, potem `npm start`
-- Zbudowanie .exe: `npm run build` (wynik w `dist\AudioCut-win32-x64`)
+You always see the whole sound as a waveform. Cuts never touch the original file.
 
-## Struktura
-- `main.js` – proces główny Electrona: okno, dialogi, uruchamianie ffmpeg, eksport
-- `graph.js` – budowanie grafu filtrów ffmpeg (cięcia + efekty)
-- `renderer.js`, `index.html`, `style.css` – interfejs, oś czasu, odtwarzanie (Web Audio)
-- `tracks.js` – ścieżki i klipy oraz miks ścieżek do eksportu
-- `project.js` – zapis i wczytywanie projektów
-- `ask.js` – pytania (np. o zapis) w stylu programu
-- `recorder.js`, `rec-worklet.js`, `wav.js` – nagrywanie z mikrofonu i zapis WAV
-- `i18n.js` – tłumaczenia interfejsu (PL / EN)
-- `test/serve.js` + `test/mock.js` – podgląd interfejsu w przeglądarce bez Electrona
-  (`node test/serve.js` → http://localhost:5178, wymaga pliku `test/test.mp3`)
+## Download and run
 
-Do eksportu i podglądu efektów potrzebny jest ffmpeg (szukany w PATH, w folderze WinGet
-i obok aplikacji — można po prostu wrzucić `ffmpeg.exe` do `dist\AudioCut-win32-x64\resources\`).
+1. Download `AudioCut-…-win-x64.zip` from the [latest release](https://github.com/Exoriem/AudioCut/releases/latest).
+2. Unpack it anywhere and run `AudioCut.exe`.
+3. Install FFmpeg, a free tool that AudioCut uses for export, effect previews and less common formats:
 
-## Obsługa
-- Przeciągnij plik (audio lub wideo) do okna albo kliknij **Otwórz**
-- Przeciągnij myszą po fali, żeby zaznaczyć → **Delete** usuwa, **K** zostawia tylko zaznaczenie, **R** przywraca
-- Usunięte fragmenty są czerwone i przekreślone; przy odtwarzaniu są pomijane
-- Kółko myszy = zoom, Shift + kółko = przewijanie, dwuklik = zaznacz cały fragment między cięciami
-- **Usuń ciszę…** automatycznie wycina ciche miejsca (w całym pliku albo w zaznaczeniu)
-- Panel efektów: prędkość, pitch (z zachowaniem formantów), głośność, bas/soprany, fade in/out,
-  normalizacja, redukcja szumu, filtr 80 Hz, kompresor, limiter, mono, odwrócenie
-- **Renderuj podgląd** — odsłuch wyniku z efektami przed zapisem
-- Eksport: MP3 / WAV / FLAC / M4A / OGG / Opus, opcjonalnie każdy fragment jako osobny plik
+```powershell
+winget install Gyan.FFmpeg
+```
 
-## Ścieżki i nagrywanie
-- **＋ Dodaj** (Ctrl+I) albo upuszczenie kolejnych plików dokłada je jako nowe ścieżki; **＋ Ścieżka** dodaje pustą
-- Każda ścieżka ma nazwę, głośność, balans, wyciszenie (M), solo (S) i wybór do nagrywania (●)
-- Klip przesuwa się za pasek z nazwą, także na inną ścieżkę; końce paska przycinają, Ctrl kopiuje, Alt wyłącza przyciąganie
-- **S** dzieli klip, Ctrl+C / X / V kopiuje, wycina i wkleja w miejscu kursora, Ctrl+D powiela
-- **Tnij:** wybiera, czy usuwanie, przywracanie i cisza dotyczą jednej ścieżki (zostaje przerwa), czy wszystkich (czas znika z całości)
-- **Nagraj** (N) nagrywa z mikrofonu od miejsca kursora i jednocześnie odtwarza pozostałe ścieżki.
-  Trafia na ścieżkę z ●, na wybraną, jeśli jest dalej pusta, albo na nową
-- Nagrania zapisują się na bieżąco jako WAV w `Muzyka\AudioCut` (folder można zmienić)
-- Efekty działają na cały miks
+You can also put `ffmpeg.exe` in the `resources` folder next to `AudioCut.exe`. The status bar shows whether it was found.
 
-## Projekty
-- **Zapisz projekt** (Ctrl+S, z Shift jako nowy plik) i **Otwórz projekt** (Ctrl+Shift+O); plik `.audiocut` można też upuścić na okno
-- Projekt pamięta ścieżki, klipy, cięcia i efekty. Dźwięk zostaje w oryginalnych plikach, więc trzeba je zachować;
-  gdy zmienią miejsce, program szuka ich obok projektu, a potem pyta, gdzie są
-- Domyślnie otwiera się systemowy folder Muzyka (do zmiany w ustawieniach)
-- Przy zamykaniu i otwieraniu innego pliku program pyta o zapis, jeśli są niezapisane zmiany
-- Niezapisana praca ma kopię w `%APPDATA%\AudioCut\recovery`, robioną po każdej zmianie. Po awarii AudioCut przy starcie pyta, czy ją odzyskać,
-  razem z przerwanym nagraniem
+Requires 64-bit Windows 10 or 11. The program is not digitally signed, so Windows may show a warning on the first start. Choose **More info → Run anyway**.
 
-- **Ustawienia** (Ctrl+,): język (polski / English), motyw i kolor akcentu, mikrofon, kolor fali, krok kursora, pamiętanie efektów,
-  domyślny folder i dopisek nazwy przy eksporcie, link do profilu twórcy
+## First steps
 
-Pełna lista skrótów: przycisk **Skróty** w aplikacji.
+1. **Open a file**: drag audio or video onto the window or click **Open**.
+2. **Select a part** by dragging the mouse over the waveform.
+3. **Cut**: **Delete** removes the selection, **K** keeps only the selection and **R** brings removed parts back. Removed parts turn red and are skipped during playback.
+4. **Listen** with **Space**. If you use effects, **Render preview** (**P**) plays the exact result.
+5. **Export…** saves the result as MP3, WAV, FLAC, M4A, OGG or Opus. Each part can also become a separate file.
+
+The mouse wheel zooms, **Shift + wheel** scrolls and a double-click selects everything between two cuts. The **Shortcuts** button shows the full list.
+
+## Features
+
+- **Remove silence…** finds quiet parts and cuts them out, in the whole file or only in the selection
+- **Effects**: speed, pitch with natural voice timbre, volume, bass and treble, fades, loudness normalization, noise reduction, rumble filter, compressor, limiter, mono and reverse
+- **Tracks**: add more files as tracks (**Ctrl+I**), move, trim, split (**S**), copy and duplicate clips; every track has its own volume, balance, mute and solo
+- **Recording** (**N**): records the microphone from the cursor while the other tracks play. Recordings are saved right away as WAV files in `Music\AudioCut`
+- **Projects** (**Ctrl+S**): an `.audiocut` file remembers tracks, clips, cuts and effects
+- **Crash recovery**: unsaved work, including an interrupted recording, can be restored at the next start
+- **Settings** (**Ctrl+,**): English or Polish interface, theme, accent and waveform color, microphone, folders and file names
+
+## Good to know
+
+- A project does not contain the sound itself, only links to the original files, so keep them. If they were moved, AudioCut looks for them next to the project and then asks where they are.
+- Effects apply to the whole mix.
+- **Cut:** decides whether deleting affects one track and leaves a gap, or all tracks and removes the time everywhere.
+
+## Build from source
+
+Requires Node.js.
+
+```powershell
+npm install
+npm start
+npm run build
+```
+
+`npm start` runs the program and `npm run build` creates it in `dist\AudioCut-win32-x64`.
+
+<details>
+<summary>Files in the project</summary>
+
+- `main.js`: window, dialogs, running FFmpeg, export and crash recovery
+- `graph.js`: FFmpeg filters for cuts and effects
+- `renderer.js`, `index.html`, `style.css`: interface, timeline and playback
+- `tracks.js`: tracks, clips and mixing for export
+- `project.js`: saving and loading projects
+- `ask.js`: questions in the style of the program
+- `recorder.js`, `rec-worklet.js`, `wav.js`: microphone recording and WAV files
+- `i18n.js`: English and Polish texts
+- `test/serve.js`, `test/mock.js`: interface preview in a browser (`node test/serve.js`, then http://localhost:5178; needs `test/test.mp3`)
+
+</details>
+
+---
+
+Made by [Exoriem](https://github.com/Exoriem)
