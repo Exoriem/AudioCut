@@ -8,7 +8,7 @@ const S = {
   active: 0,            // id of the selected track
   armed: 0,             // id of the track recordings go to (0 = decided when recording starts)
   clipSel: 0,           // id of the selected clip
-  dirty: false,         // changed since the last save or export
+  dirty: false,         // changed since the last save or export (see setSaved)
   projectPath: '',      // project file, when there is one
   removed: [],          // sorted, merged [[s,e],...]; never changed in place, always replaced
   undo: [],
@@ -160,19 +160,18 @@ function restore(st) {
   S.removed = st.removed;
   S.tracks = st.tracks;
   if (fxChanged) applyFxState(st.fx);
+  S.dirty = !isSaved();
   if (tracksChanged) onTracksChanged(); else onEdited();
   const n = cutsChanged + tracksChanged + !!fxChanged;
   return t(n !== 1 ? 'm.what.change' : fxChanged ? 'm.what.fx' : cutsChanged ? 'm.what.cut' : 'm.what.tracks');
 }
 function undo() {
   if (!S.undo.length || dragState) return;
-  S.dirty = true;
   S.redo.push(snapshot());
   toast(t('m.undone', { what: restore(S.undo.pop()) }), false, 1200);
 }
 function redo() {
   if (!S.redo.length || dragState) return;
-  S.dirty = true;
   S.undo.push(snapshot());
   toast(t('m.redone', { what: restore(S.redo.pop()) }), false, 1200);
 }
@@ -511,10 +510,11 @@ async function openFiles(paths) {
   const id = ++loadId;
   player.pause(); previewPlayer.clear();
   await loadAll(paths, id, (tracks) => {
-    S.tracks = tracks; S.removed = []; S.undo = []; S.redo = []; S.sel = null; S.clipSel = 0; S.armed = 0; S.playhead = 0; S.projectPath = ''; S.dirty = false;
+    S.tracks = tracks; S.removed = []; S.undo = []; S.redo = []; S.sel = null; S.clipSel = 0; S.armed = 0; S.playhead = 0; S.projectPath = '';
     S.active = tracks[0].id;
     syncTracks();
     setView(0, S.duration);
+    setSaved();
     onTracksChanged();
   }, []);
 }
@@ -1798,7 +1798,7 @@ async function doExport() {
   if (res.cancelled) { toast(t('m.exportCancelled')); return; }
   if (res.sameAsSource) { toast(t('m.noOverwrite'), true); return; }
   if (!res.ok) { toast(t('m.exportError', { err: res.error }), true, 10000); return; }
-  if (!S.projectPath) setDirty(false);
+  if (!S.projectPath) setSaved();
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
   const what = res.outputs.length > 1 ? t('m.nFiles', { n: res.outputs.length }) : escapeHtml(res.outputs[0].split(/[\\/]/).pop());
   // tracks added up louder than the file can hold, and nothing in the effects brings that down
@@ -1930,7 +1930,9 @@ window.addEventListener('drop', (e) => {
   // the first files open a project, later ones are added to it as tracks
   addFiles([...e.dataTransfer.files].map((f) => window.api.pathForFile(f)).filter(Boolean));
 });
-window.api.onOpenPath((p) => loadPath(p));
+// first the question about unsaved work from the last time, then the file the program was started with
+const recoveryDone = new Promise((done) => window.addEventListener('load', done)).then(() => Recovery.offer()).catch(console.error);
+window.api.onOpenPath((p) => recoveryDone.then(() => loadPath(p)));
 
 // keyboard
 window.addEventListener('keydown', (e) => {
@@ -2013,6 +2015,7 @@ const ffmpegReady = window.api.ffmpegInfo().then((info) => { S.ffmpeg = info; S.
   setLanguage(LANG);
   loadSettings();
   S.fxSnap = getFxState();
+  setSaved();
   updateButtons();
   resize();
   refreshFileInfo();

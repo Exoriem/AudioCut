@@ -19,12 +19,14 @@ let lang = 'pl';
 const MAIN_TEXT = {
   pl: { openTitle: 'Otwórz pliki audio', saveTitle: 'Zapisz plik', folderTitle: 'Wybierz folder zapisu', audioVideo: 'Audio / wideo', allFiles: 'Wszystkie pliki',
         noFfmpeg: 'Nie znaleziono ffmpeg.', overwrite: 'Zastąp', cancel: 'Anuluj',
-        overwriteMsg: 'Pliki o tych nazwach już istnieją ({n}). Zastąpić je?', dirtyMsg: 'Zapisać zmiany w projekcie?', dirtyDetail: 'Bez zapisu układ ścieżek i cięcia przepadną. Nagrania z mikrofonu i tak zostają w folderze nagrań.', dirtySave: 'Zapisz', dirtyGo: 'Nie zapisuj',
+        overwriteMsg: 'Pliki o tych nazwach już istnieją ({n}). Zastąpić je?', dirtyMsg: 'Zapisać zmiany w projekcie?', dirtyDetail: 'Bez zapisu cięcia i układ ścieżek przepadną. Nagrania z mikrofonu i tak zostają w folderze nagrań.', dirtySave: 'Zapisz', dirtyGo: 'Nie zapisuj',
+        recovMsg: 'Odzyskać niezapisaną pracę?', recovDetail: 'AudioCut zakończył się, zanim zapisano „{f}”.\nOstatnia zmiana: {when}.', recovGo: 'Odzyskaj', recovLater: 'Później', recovDrop: 'Usuń',
         project: 'Projekt AudioCut', projOpen: 'Otwórz projekt', projSave: 'Zapisz projekt', missMsg: 'Nie znaleziono pliku „{f}”', missDetail: 'Projekt go używa, ale nie ma go już tutaj:', missFind: 'Wskaż plik…', missSkip: 'Pomiń',
         noFfmpegDecode: 'Brak ffmpeg – nie można zdekodować tego formatu.' },
   en: { openTitle: 'Open audio files', saveTitle: 'Save file', folderTitle: 'Choose save folder', audioVideo: 'Audio / video', allFiles: 'All files',
         noFfmpeg: 'ffmpeg not found.', overwrite: 'Replace', cancel: 'Cancel',
         overwriteMsg: 'Files with these names already exist ({n}). Replace them?', dirtyMsg: 'Save changes to the project?', dirtyDetail: 'Without saving, the track layout and cuts will be lost. Microphone recordings stay in the recordings folder anyway.', dirtySave: 'Save', dirtyGo: 'Don\'t save',
+        recovMsg: 'Recover unsaved work?', recovDetail: 'AudioCut ended before “{f}” was saved.\nLast change: {when}.', recovGo: 'Recover', recovLater: 'Later', recovDrop: 'Delete',
         project: 'AudioCut project', projOpen: 'Open project', projSave: 'Save project', missMsg: 'File “{f}” not found', missDetail: 'The project uses it, but it is no longer here:', missFind: 'Locate…', missSkip: 'Skip',
         noFfmpegDecode: 'ffmpeg not found – cannot decode this format.' },
 };
@@ -96,8 +98,16 @@ function createWindow() {
   });
   // the page may use the microphone and nothing else
   session.defaultSession.setPermissionRequestHandler((_wc, permission, done, d) => done(permission === 'media' && !(d.mediaTypes || []).includes('video')));
+  // a crashed page starts again and offers the unsaved work; twice in a row it stays closed
+  let crashedAt = 0;
+  win.webContents.on('render-process-gone', (_e, d) => {
+    dirty = false;
+    if (d.reason === 'clean-exit' || Date.now() - crashedAt < 15000) return;
+    crashedAt = Date.now();
+    win.webContents.reload();
+  });
   win.on('close', (e) => {
-    if (!dirty) return;
+    if (!dirty) { if (!win.webContents.isCrashed()) dropRecovery(); return; }
     e.preventDefault();
     if (asking) return;
     asking = true;
@@ -175,8 +185,11 @@ ipcMain.handle('project:save', async (_e, file, data) => {
 });
 // the project and where its audio files are now (null = not found): the same place,
 // the same place relative to the project, or right next to the project
-ipcMain.handle('project:load', async (_e, file) => {
+ipcMain.handle('project:load', (_e, file) => {
   if (!isProject(file)) throw new Error('bad file name');
+  return readProject(file);
+});
+async function readProject(file) {
   let data = null;
   try { data = JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
   const dir = path.dirname(file);
@@ -186,6 +199,49 @@ ipcMain.handle('project:load', async (_e, file) => {
     return places.find((p) => { try { return p && fs.statSync(p).isFile(); } catch { return false; } }) || null;
   });
   return { data, files };
+}
+
+// ---------- unsaved work ----------
+// one file for each run of the page, written after every change and one operation at a time
+const recovDir = () => path.join(app.getPath('userData'), 'recovery');
+const recovFile = (id) => path.join(recovDir(), String(id).replace(/[^a-z0-9]/gi, '') + '.audiocut');
+let recovOwn = null, recovQueue = Promise.resolve();
+const recovDo = (f) => { const p = recovQueue.then(f); recovQueue = p.catch(() => {}); return p; };
+ipcMain.handle('recovery:write', (_e, id, data) => { recovOwn = id; return recovDo(async () => {
+  const file = recovFile(id), tmp = file + '.tmp';
+  await fs.promises.mkdir(recovDir(), { recursive: true });
+  await fs.promises.writeFile(tmp, JSON.stringify(data), 'utf8');
+  if (recovOwn) await fs.promises.rename(tmp, file);
+}); });
+const recovClear = (id) => recovDo(() => fs.promises.rm(recovFile(id), { force: true }));
+ipcMain.handle('recovery:clear', (_e, id) => recovClear(id));
+// the window closes with everything saved or thrown away on purpose
+function dropRecovery() {
+  if (!recovOwn) return;
+  const file = recovFile(recovOwn);
+  recovOwn = null;
+  for (const f of [file, file + '.tmp']) try { fs.rmSync(f, { force: true }); } catch {}
+}
+// asks about work left by earlier runs, the newest first; resolves with the one to open or null
+ipcMain.handle('recovery:offer', async (_e, own) => {
+  const names = (await fs.promises.readdir(recovDir()).catch(() => [])).filter((n) => isProject(n) && n !== path.basename(recovFile(own)));
+  const found = [];
+  for (const n of names) {
+    const file = path.join(recovDir(), n);
+    try { found.push({ id: n.replace(/\.audiocut$/i, ''), file, time: (await fs.promises.stat(file)).mtimeMs, ...(await readProject(file)) }); } catch (e) { console.error(e); }
+  }
+  for (const f of found.sort((a, b) => b.time - a.time)) {
+    if (!f.data) { await recovClear(f.id); continue; }          // damaged, nothing to read
+    const when = new Date(f.time).toLocaleString(lang === 'en' ? 'en-GB' : 'pl-PL', { dateStyle: 'long', timeStyle: 'short' });
+    const answer = await ask({
+      title: T('recovMsg'), detail: T('recovDetail').replace('{f}', () => f.data.recovery?.name || 'AudioCut').replace('{when}', when), icon: 'save', focus: 'go', cancel: 'later',
+      buttons: [{ id: 'drop', text: T('recovDrop'), kind: 'danger first' }, { id: 'later', text: T('recovLater') }, { id: 'go', text: T('recovGo'), kind: 'primary' }],
+    });
+    if (answer === 'go') return { ...f, project: typeof f.data.recovery?.project === 'string' ? f.data.recovery.project : '' };
+    if (answer === 'later') return null;
+    await recovClear(f.id);
+  }
+  return null;
 });
 ipcMain.handle('project:locate', async (_e, missing) => {
   const answer = await ask({

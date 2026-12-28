@@ -18,7 +18,7 @@ window.api = {
   recStop: async () => ({}),
   mixBegin: async () => 1, mixWrite: async () => {}, mixEnd: async () => {}, mixDrop: async () => {},
   setDirty: async () => {}, askSave: async () => 'discard', onAsk: () => {}, onAskDrop: () => {}, askSeen: () => {}, askAnswer: () => {}, closeNow: async () => {}, onSaveAndClose: () => {},
-  projectOpenDialog: async () => null, projectSaveDialog: async () => 'C:\\test\\p.audiocut', projectSave: async () => {}, projectLoad: async () => ({}), projectLocate: async () => null,
+  projectOpenDialog: async () => null, projectSaveDialog: async () => 'C:\\test\\p.audiocut', projectSave: async () => {}, projectLoad: async () => ({}), projectLocate: async () => null, recoveryWrite: async () => {}, recoveryClear: async () => {}, recoveryOffer: async () => null,
   cancelRender: async () => true,
   showInFolder: async (p) => { window.__shown = p; return true; },
   pathForFile: () => 'C:\\test\\test.mp3',

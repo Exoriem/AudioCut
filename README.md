@@ -50,6 +50,9 @@ i obok aplikacji — można po prostu wrzucić `ffmpeg.exe` do `dist\AudioCut-wi
 - Projekt pamięta ścieżki, klipy, cięcia i efekty. Dźwięk zostaje w oryginalnych plikach, więc trzeba je zachować;
   gdy zmienią miejsce, program szuka ich obok projektu, a potem pyta, gdzie są
 - Domyślnie otwiera się systemowy folder Muzyka (do zmiany w ustawieniach)
+- Przy zamykaniu i otwieraniu innego pliku program pyta o zapis, jeśli są niezapisane zmiany
+- Niezapisana praca ma kopię w `%APPDATA%\AudioCut\recovery`, robioną po każdej zmianie. Po awarii AudioCut przy starcie pyta, czy ją odzyskać,
+  razem z przerwanym nagraniem
 
 - **Ustawienia** (Ctrl+,): język (polski / English), motyw i kolor akcentu, mikrofon, kolor fali, krok kursora, pamiętanie efektów,
   domyślny folder i dopisek nazwy przy eksporcie, link do profilu twórcy
