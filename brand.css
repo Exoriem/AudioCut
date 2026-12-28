@@ -72,6 +72,7 @@ input[type=checkbox]:disabled { opacity: .45; cursor: default; }
 .b-about { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 4px 24px 0; } .b-about img { width: 72px; height: 72px; } .b-about h2 { margin: 12px 0 0; font-size: 21px; font-weight: 600; line-height: 1.25; } .b-ver, .b-about small { color: var(--b-tx2); font-size: 12px; } .b-about p { margin: 14px 0 18px; line-height: 1.55; }
 .b-card { align-self: stretch; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 14px; margin-bottom: 16px; border-radius: 8px; background: var(--b-field); }
 .b-link { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--b-acl); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; } .b-link:hover { text-decoration: underline; } small .b-link { font-weight: 400; }
+.b-upd { margin-top: 3px; font-size: 12.5px; line-height: 1.5; } .b-upd.off { color: var(--b-tx2); font-weight: 400; cursor: default; text-decoration: none; }
 
 /* ---------- ekran startowy ---------- */
 .b-start { width: 640px; max-width: 100%; margin: auto; font: 13px/1.4 var(--b-font); color: var(--b-tx); text-align: left; } .b-start * { box-sizing: border-box; }

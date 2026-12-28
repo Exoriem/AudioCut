@@ -55,7 +55,26 @@
   const themes = (ids, value, fn) => { const box = h('div.b-themes'), paint = () => box.replaceChildren(...ids.map(id => { const p = PREVIEW[resolve(id)], q = id === 'system' ? PREVIEW.light : p, d = id === 'system' ? PREVIEW.dark : p; return h('button.b-th' + (id === value ? '.on' : ''), { type: 'button', 'aria-pressed': String(id === value), onclick: () => { value = id; paint(); fn(id); } }, h('span.b-pv', { 'aria-hidden': 'true' }, h('i', { style: 'background:' + d[0] }), h('span', { style: 'background:' + q[1] }, h('b', { style: 'width:80%;background:' + q[2] }), h('b', { style: 'width:55%;background:' + q[3] }))), L(...THEMES[id])); })); paint(); return box; };
   const accents = (value, fn) => { const box = h('div.b-accs'), set = v => { value = v; paint(); fn(v); }, paint = () => { const own = isHex(value) && !PALETTE.some(p => p[0] === value), c = h('input', { type: 'color', title: L('Własny kolor', 'Custom color'), 'aria-label': L('Własny kolor', 'Custom color'), onchange: () => set(c.value) }); c.value = isHex(value) ? value : PALETTE[0][0]; box.replaceChildren(...PALETTE.map(p => h('button' + (p[0] === value ? '.on' : ''), { type: 'button', title: L(p[1], p[2]), 'aria-label': L(p[1], p[2]), 'aria-pressed': String(p[0] === value), style: 'background:' + p[0], onclick: () => set(p[0]) })), h('label' + (own ? '.on' : ''), null, c)); }; paint(); return box; };
   const look = ({ ids = ['system', 'dark', 'black', 'light'], theme, accent, lang: lg, onTheme, onAccent, onLang }) => [h('h3', null, L('Motyw', 'Theme')), themes(ids, theme, onTheme), row(L('Kolor akcentu', 'Accent color'), accents(accent, onAccent)), onLang && row(L('Język', 'Language'), select([['pl', 'Polski'], ['en', 'English']], lg, onLang))];
-  const about = ({ logo, name, version, text, built, open, extra }) => h('div.b-about', null, h('img', { src: logo, alt: '', draggable: 'false' }), h('h2', null, name), h('div.b-ver', null, L('Wersja', 'Version') + ' ' + version), h('p', null, text), h('div.b-card', null, h('div', null, L('Twórca: ', 'Created by: '), h('b', null, 'Exoriem')), h('button.b-link', { type: 'button', onclick: open }, h('span', { html: icon('github', 18), style: 'display:flex' }), 'https://github.com/Exoriem')), h('small', null, built, extra));
+  /** Czy wersja a jest nowsza niż b ("v1.10.0" > "1.9.2"). */
+  const newer = (a, b) => { const n = v => (String(v).match(/\d+(\.\d+)*/) || ['0'])[0].split('.').map(Number); a = n(a); b = n(b); for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); return false; };
+  /** „Sprawdź aktualizacje”: pyta GitHuba o najnowsze wydanie dopiero po kliknięciu; gdy jest nowsze, staje się linkiem (openRepo). */
+  const update = (repo, version, openRepo) => {
+    let state = 'idle';
+    const set = (s, text) => { state = s; b.textContent = text; b.classList.toggle('off', s === 'busy' || s === 'latest'); b.setAttribute('aria-disabled', s === 'busy' || s === 'latest'); };
+    const b = h('button.b-link.b-upd', { type: 'button', 'aria-live': 'polite', onclick: async () => {
+      if (state === 'found') return openRepo();
+      if (state === 'busy' || state === 'latest') return;
+      set('busy', L('Sprawdzam…', 'Checking…'));
+      try {
+        const r = await fetch('https://api.github.com/repos/Exoriem/' + repo + '/releases/latest', { cache: 'no-store', signal: AbortSignal.timeout(10000) }), tag = r.ok && (await r.json()).tag_name;
+        if (!tag) throw new Error('HTTP ' + r.status);
+        if (newer(tag, version)) set('found', L('Dostępna aktualizacja do ', 'Update available: ') + 'v' + tag.replace(/^v/i, ''));
+        else set('latest', L('Używasz najnowszej wersji', 'You are using the latest version'));
+      } catch { set('failed', L('Nie udało się sprawdzić. Spróbuj ponownie', 'Could not check. Try again')); }
+    } }, L('Sprawdź aktualizacje', 'Check for updates'));
+    return b;
+  };
+  const about = ({ logo, name, version, text, built, open, openRepo, extra }) => h('div.b-about', null, h('img', { src: logo, alt: '', draggable: 'false' }), h('h2', null, name), h('div.b-ver', null, L('Wersja', 'Version') + ' ' + version), update(name, version, openRepo), h('p', null, text), h('div.b-card', null, h('div', null, L('Twórca: ', 'Created by: '), h('b', null, 'Exoriem')), h('button.b-link', { type: 'button', onclick: open }, h('span', { html: icon('github', 18), style: 'display:flex' }), 'https://github.com/Exoriem')), h('small', null, built, extra));
   /** Panel ustawień do wstawienia w okno modalne programu. pages: [{id, icon, label, build}] */
   function settings({ pages, page, onOk, onCancel, onReset, onPage }) {
     const title = h('h2'), body = h('div.b-body', { tabindex: '-1' }), nav = h('nav.b-nav'), x = h('button.b-x', { type: 'button', title: L('Anuluj', 'Cancel'), 'aria-label': L('Anuluj', 'Cancel'), html: icon('x', 18), onclick: () => onCancel() });

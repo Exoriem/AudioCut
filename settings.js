@@ -27,7 +27,7 @@ function settingsPages() {
       // characters Windows does not allow in file names are dropped
       row(t('set.suffix'), input(PREFS.suffix, (v, e) => { setPref('suffix', v.replace(/[\\/:*?"<>|]/g, '').trimEnd()); e.value = PREFS.suffix; }, { maxlength: '40' })),
       row(t('set.openFolder'), sw(PREFS.openFolder, (v) => setPref('openFolder', v)))] },
-    { id: 'about', icon: 'info', label: t('set.about'), build: () => Brand.about({ logo: 'logo.svg', name: 'AudioCut', version: appVersion, text: t('set.desc'), open: () => openLink('profile'),
+    { id: 'about', icon: 'info', label: t('set.about'), build: () => Brand.about({ logo: 'logo.svg', name: 'AudioCut', version: appVersion, text: t('set.desc'), open: () => openLink('profile'), openRepo: () => openLink('repo'),
       built: t('set.built') + ' ', extra: h('button.b-link', { type: 'button', onclick: () => openLink('repo') }, t('set.repo')) }) },
   ];
 }

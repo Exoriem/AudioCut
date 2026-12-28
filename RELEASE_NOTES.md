@@ -1,14 +1,13 @@
-AudioCut nie gubi już pracy, gdy program albo komputer nagle się wyłączy.
+AudioCut can now tell you when a new version is out.
 
-## Nowe
-- Niezapisana praca ma kopię na dysku, robioną tuż po każdej zmianie. Po awarii AudioCut przy starcie pyta, czy ją odzyskać
-- Odzyskuje się też nagranie z mikrofonu przerwane w połowie
-- Pytanie o zapis pojawia się także przy jednym pliku z cięciami, nie tylko przy wielu ścieżkach
-- Cofnięcie wszystkich zmian oznacza, że nie ma czego zapisywać, więc program o to nie pyta
+## New
+- **Check for updates** in Settings → About. AudioCut contacts GitHub only when you click it. If there is a newer version, the button becomes a link to this page
 
-## Instalacja
-1. Pobierz `AudioCut-v1.2.0-win-x64.zip` i rozpakuj.
-2. Uruchom `AudioCut.exe`.
-3. Do eksportu i podglądu efektów potrzebny jest ffmpeg: `winget install Gyan.FFmpeg`
+## Installation
+1. Download `AudioCut-v1.3.0-win-x64.zip` and unpack it.
+2. Run `AudioCut.exe`.
+3. Export and effect preview need ffmpeg: `winget install Gyan.FFmpeg`
 
-Aplikacja nie jest podpisana cyfrowo, więc Windows SmartScreen może pokazać ostrzeżenie przy pierwszym uruchomieniu.
+To update, close AudioCut and replace its folder. Your settings stay.
+
+The app is not digitally signed, so Windows SmartScreen may show a warning the first time you run it.
