@@ -290,9 +290,11 @@ ipcMain.handle('ffmpeg:info', async () => {
   return { found: !!ffmpegPath, path: ffmpegPath, rubberband: hasRubberband };
 });
 
-ipcMain.handle('dialog:open', async () => {
+// inMusic = start in the system Music folder; otherwise Windows opens the folder used last
+ipcMain.handle('dialog:open', async (_e, inMusic) => {
   const r = await dialog.showOpenDialog(win, {
     title: T('openTitle'),
+    defaultPath: inMusic ? app.getPath('music') : undefined,
     properties: ['openFile', 'multiSelections'],
     filters: [
       { name: T('audioVideo'), extensions: ['audiocut', 'mp3', 'wav', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'wma', 'aiff', 'aif', 'amr', 'webm', 'mp4', 'mkv', 'mov', 'avi', 'mka', '3gp'] },

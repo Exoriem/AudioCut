@@ -1880,7 +1880,7 @@ function setOut() {
 }
 
 // ================= wiring =================
-$('btnOpen').onclick = async () => openFiles(await window.api.openDialog());
+$('btnOpen').onclick = async () => openFiles(await window.api.openDialog(true));
 $('btnAdd').onclick = async () => addFiles(await window.api.openDialog());
 $('btnSaveProj').onclick = (e) => saveProject(e.shiftKey);
 $('btnOpenProj').onclick = async () => openProject(await window.api.projectOpenDialog(PREFS.projFolder));

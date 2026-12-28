@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   ffmpegInfo: () => ipcRenderer.invoke('ffmpeg:info'),
   setLang: (lang) => ipcRenderer.invoke('app:setLang', lang),
-  openDialog: () => ipcRenderer.invoke('dialog:open'),
+  openDialog: (inMusic) => ipcRenderer.invoke('dialog:open', inMusic),
   saveDialog: (opts) => ipcRenderer.invoke('dialog:save', opts),
   filesExist: (list) => ipcRenderer.invoke('file:exist', list),
   readFile: (p) => ipcRenderer.invoke('file:read', p),
